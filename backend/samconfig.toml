@@ -1,0 +1,18 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "clear-air-window-backend"
+
+[default.build.parameters]
+template = "infrastructure/template.yaml"
+use_container = false
+
+[default.deploy.parameters]
+capabilities = "CAPABILITY_IAM"
+confirm_changeset = true
+region = "ap-south-1"
+resolve_s3 = true
+# Required before deploying: add CorsOrigins=<exact frontend origin>, and review
+# EnableDataProtection/EnableOperationalAlarms/EnableBudget for the target stage.
+# Never put localhost origins in a production CORS configuration.
+parameter_overrides = "StageName=dev CpcbEnabled=false IngestionScheduleEnabled=false EnableApiDocs=false"

@@ -1,0 +1,244 @@
+{
+  "data": {
+    "generated_at": "2026-12-16T06:00:00Z",
+    "forecast_only": true,
+    "grounds": [
+      {
+        "ground_id": "sample-ground-blr-2",
+        "ground_name": "Sample Turf Ground 2 (Demo)",
+        "city": "Bengaluru",
+        "score": 81.85,
+        "rank": 1,
+        "available": true,
+        "forecast_only": false,
+        "pollutants_considered": [
+          "PM2.5",
+          "PM10",
+          "O3",
+          "NO2"
+        ],
+        "data_freshness": {
+          "observed_age_minutes": 0.0,
+          "forecast_age_minutes": 0.0,
+          "observed_status": "current",
+          "forecast_status": "current",
+          "combined_freshness_score": 100.0
+        },
+        "observed_aqi": 85.0,
+        "observed_scale": "Indian CPCB AQI (0-500 scale)",
+        "forecast_score": 65.89,
+        "station_distance_km": 1.863,
+        "weights_used": {
+          "observed": 0.4,
+          "forecast": 0.3,
+          "freshness": 0.15,
+          "station_proximity": 0.15
+        },
+        "component_scores": {
+          "observed": 83.0,
+          "forecast": 65.89,
+          "freshness": 100.0,
+          "station_proximity": 92.55
+        },
+        "source_information": [
+          "MOCK forecast data (synthetic, not live): 24 of 24 hourly slots used for the next 24 hours (fetched 2026-12-16T06:00:00+00:00).",
+          "MOCK observed AQI (synthetic, Indian CPCB-style 0-500 scale): CPCB AQI 85 from station 'Synthetic Monitoring Station for Sample Turf Ground 2 (Demo)' observed at 2026-12-16T06:00:00+00:00 (1.9 km from the ground)."
+        ],
+        "explanation": "Rank 1 of 3 available ground(s) with a comparative score of 81.85/100. Observed CPCB AQI 85 on the Indian 0-500 scale gives an observed component of 83.0. Modelled forecast conditions for the next 24 hours give a forecast component of 65.9. Freshness contributes 100.0, and effective weights are observed 40.0%, forecast 30.0%, freshness 15.0%, station_proximity 15.0%. The monitoring station is 1.9 km away, giving a station-proximity component of 92.5. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (83.9/100). This is a comparative planning indicator, not a medical safety rating.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "Observed data is synthetic mock data, not a real CPCB station reading.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ],
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 83.88,
+          "data_source": "MOCK forecast (synthetic) + MOCK observed AQI (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)",
+            "MOCK observed AQI (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": 1.863,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "Observed data is synthetic mock data, not a real CPCB station reading.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": 92.55,
+            "forecast_coverage": 100.0,
+            "missing_data": 100.0
+          }
+        }
+      },
+      {
+        "ground_id": "sample-ground-blr-3",
+        "ground_name": "Sample Turf Ground 3 (Demo)",
+        "city": "Bengaluru",
+        "score": 79.63,
+        "rank": 2,
+        "available": true,
+        "forecast_only": true,
+        "pollutants_considered": [
+          "PM2.5",
+          "PM10",
+          "O3",
+          "NO2"
+        ],
+        "data_freshness": {
+          "observed_age_minutes": null,
+          "forecast_age_minutes": 0.0,
+          "observed_status": null,
+          "forecast_status": "current",
+          "combined_freshness_score": 100.0
+        },
+        "observed_aqi": null,
+        "observed_scale": null,
+        "forecast_score": 69.45,
+        "station_distance_km": null,
+        "weights_used": {
+          "observed": 0.0,
+          "forecast": 0.6667,
+          "freshness": 0.3333,
+          "station_proximity": 0.0
+        },
+        "component_scores": {
+          "observed": null,
+          "forecast": 69.45,
+          "freshness": 100.0,
+          "station_proximity": null
+        },
+        "source_information": [
+          "MOCK forecast data (synthetic, not live): 24 of 24 hourly slots used for the next 24 hours (fetched 2026-12-16T06:00:00+00:00).",
+          "Observed CPCB/OGD AQI: none available."
+        ],
+        "explanation": "Rank 2 of 3 available ground(s) with a comparative score of 79.63/100. No current observed CPCB AQI was available, so the score is forecast-only. Modelled forecast conditions for the next 24 hours give a forecast component of 69.5. Freshness contributes 100.0, and effective weights are forecast 66.7%, freshness 33.3%. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (77.9/100). This is a comparative planning indicator, not a medical safety rating.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "No current observed CPCB/OGD AQI was used; this is a forecast-only result.",
+          "Forecast values are modelled estimates, not ground-level sensor readings.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ],
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 77.94,
+          "data_source": "MOCK forecast (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": null,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "No current observed CPCB/OGD AQI was used; this is a forecast-only result.",
+            "Forecast values are modelled estimates, not ground-level sensor readings.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": null,
+            "forecast_coverage": 100.0,
+            "missing_data": 75.0
+          }
+        }
+      },
+      {
+        "ground_id": "sample-ground-blr-1",
+        "ground_name": "Sample Turf Ground 1 (Demo)",
+        "city": "Bengaluru",
+        "score": 78.92,
+        "rank": 3,
+        "available": true,
+        "forecast_only": false,
+        "pollutants_considered": [
+          "PM2.5",
+          "PM10",
+          "O3",
+          "NO2"
+        ],
+        "data_freshness": {
+          "observed_age_minutes": 0.0,
+          "forecast_age_minutes": 0.0,
+          "observed_status": "current",
+          "forecast_status": "current",
+          "combined_freshness_score": 100.0
+        },
+        "observed_aqi": 120.0,
+        "observed_scale": "Indian CPCB AQI (0-500 scale)",
+        "forecast_score": 67.34,
+        "station_distance_km": 2.795,
+        "weights_used": {
+          "observed": 0.4,
+          "forecast": 0.3,
+          "freshness": 0.15,
+          "station_proximity": 0.15
+        },
+        "component_scores": {
+          "observed": 76.0,
+          "forecast": 67.34,
+          "freshness": 100.0,
+          "station_proximity": 88.82
+        },
+        "source_information": [
+          "MOCK forecast data (synthetic, not live): 24 of 24 hourly slots used for the next 24 hours (fetched 2026-12-16T06:00:00+00:00).",
+          "MOCK observed AQI (synthetic, Indian CPCB-style 0-500 scale): CPCB AQI 120 from station 'Synthetic Monitoring Station for Sample Turf Ground 1 (Demo)' observed at 2026-12-16T06:00:00+00:00 (2.8 km from the ground)."
+        ],
+        "explanation": "Rank 3 of 3 available ground(s) with a comparative score of 78.92/100. Observed CPCB AQI 120 on the Indian 0-500 scale gives an observed component of 76.0. Modelled forecast conditions for the next 24 hours give a forecast component of 67.3. Freshness contributes 100.0, and effective weights are observed 40.0%, forecast 30.0%, freshness 15.0%, station_proximity 15.0%. The monitoring station is 2.8 km away, giving a station-proximity component of 88.8. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (83.3/100). This is a comparative planning indicator, not a medical safety rating.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "Observed data is synthetic mock data, not a real CPCB station reading.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ],
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 83.32,
+          "data_source": "MOCK forecast (synthetic) + MOCK observed AQI (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)",
+            "MOCK observed AQI (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": 2.795,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "Observed data is synthetic mock data, not a real CPCB station reading.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": 88.82,
+            "forecast_coverage": 100.0,
+            "missing_data": 100.0
+          }
+        }
+      }
+    ],
+    "ranking": [
+      "sample-ground-blr-2",
+      "sample-ground-blr-3",
+      "sample-ground-blr-1"
+    ],
+    "weights_configured": {
+      "observed": 0.4,
+      "forecast": 0.3,
+      "freshness": 0.15,
+      "station_proximity": 0.15
+    },
+    "notes": [
+      "Scores compare grounds within this request only. They are not a medical safety rating.",
+      "Weights are configurable product-design settings, not health thresholds.",
+      "Effective weights are re-normalized when a component is unavailable.",
+      "Forecast concentrations (Open-Meteo, modelled) and observed CPCB AQI (Indian CPCB scale) are scored separately and never mixed on one scale."
+    ]
+  },
+  "meta": {
+    "request_id": "7a1246d6d55d4416b659606d9992c33f",
+    "data_mode": "mock",
+    "generated_at": "2026-12-16T12:45:57.543066Z"
+  }
+}

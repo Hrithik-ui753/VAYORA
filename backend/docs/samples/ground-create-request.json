@@ -1,0 +1,9 @@
+{
+  "ground_id": "sample-ground-blr-4",
+  "ground_name": "Sample Turf Ground 4 (Demo)",
+  "city": "Bengaluru",
+  "latitude": 12.976,
+  "longitude": 77.6,
+  "address": "Demo address - not a real venue",
+  "nearest_monitoring_station_id": null
+}

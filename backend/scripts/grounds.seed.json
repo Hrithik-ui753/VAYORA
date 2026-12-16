@@ -1,0 +1,32 @@
+{
+  "note": "DEMONSTRATION GROUNDS ONLY - these are not real cricket venues. Edit this file before seeding a live deployment. Set nearest_monitoring_station_id to the exact station name published by CPCB/OGD, or leave it null to match observed data by city.",
+  "grounds": [
+    {
+      "ground_id": "sample-ground-blr-1",
+      "ground_name": "Sample Turf Ground 1 (Demo)",
+      "city": "Bengaluru",
+      "latitude": 12.9716,
+      "longitude": 77.5946,
+      "address": "Demo address - not a real venue",
+      "nearest_monitoring_station_id": null
+    },
+    {
+      "ground_id": "sample-ground-blr-2",
+      "ground_name": "Sample Turf Ground 2 (Demo)",
+      "city": "Bengaluru",
+      "latitude": 12.9352,
+      "longitude": 77.6245,
+      "address": "Demo address - not a real venue",
+      "nearest_monitoring_station_id": null
+    },
+    {
+      "ground_id": "sample-ground-blr-3",
+      "ground_name": "Sample Turf Ground 3 (Demo)",
+      "city": "Bengaluru",
+      "latitude": 12.9784,
+      "longitude": 77.6408,
+      "address": "Demo address - not a real venue",
+      "nearest_monitoring_station_id": null
+    }
+  ]
+}

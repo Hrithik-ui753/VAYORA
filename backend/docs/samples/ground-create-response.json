@@ -1,0 +1,19 @@
+{
+  "data": {
+    "ground_name": "Sample Turf Ground 4 (Demo)",
+    "city": "Bengaluru",
+    "latitude": 12.976,
+    "longitude": 77.6,
+    "address": "Demo address - not a real venue",
+    "nearest_monitoring_station_id": null,
+    "ground_id": "sample-ground-blr-4",
+    "created_at": "2026-12-16T06:00:00Z",
+    "updated_at": "2026-12-16T06:00:00Z"
+  },
+  "meta": {
+    "request_id": "eb2b3d9890004ca984ecaf64a367999a",
+    "data_mode": "mock",
+    "generated_at": "2026-12-16T12:45:57.543066Z"
+  },
+  "message": "Ground created. Run ingestion to collect air-quality data for it."
+}

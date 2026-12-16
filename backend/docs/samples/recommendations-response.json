@@ -1,0 +1,291 @@
+{
+  "data": {
+    "city": "Bengaluru",
+    "generated_at": "2026-12-16T06:00:00Z",
+    "count": 4,
+    "grounds": [
+      {
+        "ground_id": "sample-ground-blr-2",
+        "ground_name": "Sample Turf Ground 2 (Demo)",
+        "rank": 1,
+        "score": 81.85,
+        "available": true,
+        "planning_status": "observed_and_forecast",
+        "forecast_only": false,
+        "best_window": {
+          "window_id": "sample-ground-blr-2:2026-12-16T20:00:00Z:3h",
+          "rank": 1,
+          "start": "2026-12-16T20:00:00Z",
+          "end": "2026-12-16T23:00:00Z",
+          "score": 69.75,
+          "hourly_slot_count": 3,
+          "pollutants_considered": [
+            "PM2.5",
+            "PM10",
+            "O3",
+            "NO2"
+          ],
+          "explanation": "Rank 1 3-hour window from 17 Dec 01:30 to 04:30 IST scored 69.75/100, +3.9 points versus the 24-hour average of 65.9. PM2.5 is the least favourable component (mean relative sub-score 63/100); O3 is the most favourable (78/100). Data confidence is medium (77.9/100). This is a relative planning score, not a medical safety claim.",
+          "warnings": [
+            "Synthetic mock forecast data."
+          ],
+          "confidence": {
+            "confidence_level": "medium",
+            "confidence_score": 77.94,
+            "data_source": "MOCK forecast (synthetic, not live)",
+            "sources": [
+              "MOCK forecast (synthetic, not live)"
+            ],
+            "last_updated": "2026-12-16T06:00:00Z",
+            "station_distance_km": null,
+            "limitations": [
+              "Forecast data is synthetic mock data, not live modelled forecast data.",
+              "This window uses synthetic data, not measured or modelled live conditions.",
+              "Forecast-only window; no observed CPCB station reading is used at this hour.",
+              "Relative planning suitability only; not a medical safety claim."
+            ],
+            "factors": {
+              "source_reliability": 25.0,
+              "freshness": 100.0,
+              "station_proximity": null,
+              "forecast_coverage": 100.0,
+              "missing_data": 75.0
+            }
+          }
+        },
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 83.88,
+          "data_source": "MOCK forecast (synthetic) + MOCK observed AQI (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)",
+            "MOCK observed AQI (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": 1.863,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "Observed data is synthetic mock data, not a real CPCB station reading.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": 92.55,
+            "forecast_coverage": 100.0,
+            "missing_data": 100.0
+          }
+        },
+        "explanation": "Rank 1 of 3 available ground(s) with a comparative score of 81.85/100. Observed CPCB AQI 85 on the Indian 0-500 scale gives an observed component of 83.0. Modelled forecast conditions for the next 24 hours give a forecast component of 65.9. Freshness contributes 100.0, and effective weights are observed 40.0%, forecast 30.0%, freshness 15.0%, station_proximity 15.0%. The monitoring station is 1.9 km away, giving a station-proximity component of 92.5. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (83.9/100). This is a comparative planning indicator, not a medical safety rating. Best 3-hour forecast window in the next 24 hours starts at 2026-12-16T20:00:00Z with score 69.75/100.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "Observed data is synthetic mock data, not a real CPCB station reading.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ]
+      },
+      {
+        "ground_id": "sample-ground-blr-3",
+        "ground_name": "Sample Turf Ground 3 (Demo)",
+        "rank": 2,
+        "score": 79.63,
+        "available": true,
+        "planning_status": "forecast_only",
+        "forecast_only": true,
+        "best_window": {
+          "window_id": "sample-ground-blr-3:2026-12-16T21:00:00Z:3h",
+          "rank": 1,
+          "start": "2026-12-16T21:00:00Z",
+          "end": "2026-12-17T00:00:00Z",
+          "score": 73.68,
+          "hourly_slot_count": 3,
+          "pollutants_considered": [
+            "PM2.5",
+            "PM10",
+            "O3",
+            "NO2"
+          ],
+          "explanation": "Rank 1 3-hour window from 17 Dec 02:30 to 05:30 IST scored 73.68/100, +4.2 points versus the 24-hour average of 69.5. PM2.5 is the least favourable component (mean relative sub-score 70/100); O3 is the most favourable (78/100). Data confidence is medium (77.9/100). This is a relative planning score, not a medical safety claim.",
+          "warnings": [
+            "Synthetic mock forecast data."
+          ],
+          "confidence": {
+            "confidence_level": "medium",
+            "confidence_score": 77.94,
+            "data_source": "MOCK forecast (synthetic, not live)",
+            "sources": [
+              "MOCK forecast (synthetic, not live)"
+            ],
+            "last_updated": "2026-12-16T06:00:00Z",
+            "station_distance_km": null,
+            "limitations": [
+              "Forecast data is synthetic mock data, not live modelled forecast data.",
+              "This window uses synthetic data, not measured or modelled live conditions.",
+              "Forecast-only window; no observed CPCB station reading is used at this hour.",
+              "Relative planning suitability only; not a medical safety claim."
+            ],
+            "factors": {
+              "source_reliability": 25.0,
+              "freshness": 100.0,
+              "station_proximity": null,
+              "forecast_coverage": 100.0,
+              "missing_data": 75.0
+            }
+          }
+        },
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 77.94,
+          "data_source": "MOCK forecast (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": null,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "No current observed CPCB/OGD AQI was used; this is a forecast-only result.",
+            "Forecast values are modelled estimates, not ground-level sensor readings.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": null,
+            "forecast_coverage": 100.0,
+            "missing_data": 75.0
+          }
+        },
+        "explanation": "Rank 2 of 3 available ground(s) with a comparative score of 79.63/100. No current observed CPCB AQI was available, so the score is forecast-only. Modelled forecast conditions for the next 24 hours give a forecast component of 69.5. Freshness contributes 100.0, and effective weights are forecast 66.7%, freshness 33.3%. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (77.9/100). This is a comparative planning indicator, not a medical safety rating. Best 3-hour forecast window in the next 24 hours starts at 2026-12-16T21:00:00Z with score 73.68/100.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "No current observed CPCB/OGD AQI was used; this is a forecast-only result.",
+          "Forecast values are modelled estimates, not ground-level sensor readings.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ]
+      },
+      {
+        "ground_id": "sample-ground-blr-1",
+        "ground_name": "Sample Turf Ground 1 (Demo)",
+        "rank": 3,
+        "score": 78.92,
+        "available": true,
+        "planning_status": "observed_and_forecast",
+        "forecast_only": false,
+        "best_window": {
+          "window_id": "sample-ground-blr-1:2026-12-16T19:00:00Z:3h",
+          "rank": 1,
+          "start": "2026-12-16T19:00:00Z",
+          "end": "2026-12-16T22:00:00Z",
+          "score": 70.43,
+          "hourly_slot_count": 3,
+          "pollutants_considered": [
+            "PM2.5",
+            "PM10",
+            "O3",
+            "NO2"
+          ],
+          "explanation": "Rank 1 3-hour window from 17 Dec 00:30 to 03:30 IST scored 70.43/100, +3.1 points versus the 24-hour average of 67.3. PM10 is the least favourable component (mean relative sub-score 65/100); O3 is the most favourable (82/100). Data confidence is medium (77.9/100). This is a relative planning score, not a medical safety claim.",
+          "warnings": [
+            "Synthetic mock forecast data."
+          ],
+          "confidence": {
+            "confidence_level": "medium",
+            "confidence_score": 77.94,
+            "data_source": "MOCK forecast (synthetic, not live)",
+            "sources": [
+              "MOCK forecast (synthetic, not live)"
+            ],
+            "last_updated": "2026-12-16T06:00:00Z",
+            "station_distance_km": null,
+            "limitations": [
+              "Forecast data is synthetic mock data, not live modelled forecast data.",
+              "This window uses synthetic data, not measured or modelled live conditions.",
+              "Forecast-only window; no observed CPCB station reading is used at this hour.",
+              "Relative planning suitability only; not a medical safety claim."
+            ],
+            "factors": {
+              "source_reliability": 25.0,
+              "freshness": 100.0,
+              "station_proximity": null,
+              "forecast_coverage": 100.0,
+              "missing_data": 75.0
+            }
+          }
+        },
+        "confidence": {
+          "confidence_level": "medium",
+          "confidence_score": 83.32,
+          "data_source": "MOCK forecast (synthetic) + MOCK observed AQI (synthetic)",
+          "sources": [
+            "MOCK forecast (synthetic)",
+            "MOCK observed AQI (synthetic)"
+          ],
+          "last_updated": "2026-12-16T06:00:00Z",
+          "station_distance_km": 2.795,
+          "limitations": [
+            "Forecast data is synthetic mock data, not live modelled forecast data.",
+            "Observed data is synthetic mock data, not a real CPCB station reading.",
+            "This score is a comparative planning indicator, not a medical safety rating."
+          ],
+          "factors": {
+            "source_reliability": 25.0,
+            "freshness": 100.0,
+            "station_proximity": 88.82,
+            "forecast_coverage": 100.0,
+            "missing_data": 100.0
+          }
+        },
+        "explanation": "Rank 3 of 3 available ground(s) with a comparative score of 78.92/100. Observed CPCB AQI 120 on the Indian 0-500 scale gives an observed component of 76.0. Modelled forecast conditions for the next 24 hours give a forecast component of 67.3. Freshness contributes 100.0, and effective weights are observed 40.0%, forecast 30.0%, freshness 15.0%, station_proximity 15.0%. The monitoring station is 2.8 km away, giving a station-proximity component of 88.8. Forecast pollutants considered: PM2.5, PM10, O3, NO2. Data confidence is medium (83.3/100). This is a comparative planning indicator, not a medical safety rating. Best 3-hour forecast window in the next 24 hours starts at 2026-12-16T19:00:00Z with score 70.43/100.",
+        "limitations": [
+          "Forecast data is synthetic mock data, not live modelled forecast data.",
+          "Observed data is synthetic mock data, not a real CPCB station reading.",
+          "This score is a comparative planning indicator, not a medical safety rating."
+        ]
+      },
+      {
+        "ground_id": "sample-ground-blr-4",
+        "ground_name": "Sample Turf Ground 4 (Demo)",
+        "rank": null,
+        "score": null,
+        "available": false,
+        "planning_status": "unavailable",
+        "forecast_only": true,
+        "best_window": null,
+        "confidence": {
+          "confidence_level": "unknown",
+          "confidence_score": 0.0,
+          "data_source": "No usable data source",
+          "sources": [],
+          "last_updated": null,
+          "station_distance_km": null,
+          "limitations": [
+            "No stored forecast is available for this ground.",
+            "No usable forecast or current observed data is available; the ground is not ranked."
+          ],
+          "factors": {
+            "source_reliability": null,
+            "freshness": null,
+            "station_proximity": null,
+            "forecast_coverage": null,
+            "missing_data": null
+          }
+        },
+        "explanation": "Not ranked (score unavailable): there is no usable forecast for the next 24 hours and there is no current observed CPCB AQI reading. No score was invented. Data confidence is unknown because no usable data source exists.",
+        "limitations": [
+          "No stored forecast is available for this ground.",
+          "No usable forecast or current observed data is available; the ground is not ranked."
+        ]
+      }
+    ],
+    "notes": [
+      "Grounds are ranked by comparative planning suitability, not by medical safety.",
+      "Forecast-only grounds use re-normalized weights and are marked forecast_only=true.",
+      "Best windows use modelled hourly forecast data; they are not medical safety claims."
+    ]
+  },
+  "meta": {
+    "request_id": "41beedb84641444d840fb4d780958107",
+    "data_mode": "mock",
+    "generated_at": "2026-12-16T12:45:57.577305Z"
+  }
+}

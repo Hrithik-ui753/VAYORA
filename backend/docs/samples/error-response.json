@@ -1,0 +1,14 @@
+{
+  "error": {
+    "code": "GROUND_NOT_FOUND",
+    "message": "Ground 'does-not-exist' was not found.",
+    "details": {
+      "ground_id": "does-not-exist"
+    }
+  },
+  "meta": {
+    "request_id": "cefd329253bb404c9f29f1a3318fdad9",
+    "data_mode": "mock",
+    "generated_at": "2026-12-16T12:45:57.590318Z"
+  }
+}

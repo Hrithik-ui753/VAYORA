@@ -1,0 +1,23 @@
+{
+  "data": {
+    "subscription_id": "90fb42525afe02cb",
+    "ground_id": "sample-ground-blr-1",
+    "email": "fan@example.com",
+    "score_change_threshold": 10.0,
+    "active": true,
+    "created_at": "2026-12-16T06:00:00Z",
+    "updated_at": "2026-12-16T06:00:00Z",
+    "last_notified_at": null,
+    "last_notified_score": null,
+    "last_planning_status": null,
+    "last_alert_signature": null,
+    "version": 1,
+    "sns_subscription_arn": null
+  },
+  "meta": {
+    "request_id": "19b94c94106543dfa9afa5be33941c57",
+    "data_mode": "mock",
+    "generated_at": "2026-12-16T12:45:57.577305Z"
+  },
+  "message": "Notification preference saved. The first evaluation records a baseline without sending an alert. Later alerts are sent only for a material change and respect the cooldown."
+}

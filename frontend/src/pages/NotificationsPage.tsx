@@ -1,0 +1,353 @@
+/* oxlint-disable */
+import { useState } from "react";
+import { Info, ShieldCheck } from "lucide-react";
+import { Card, CardHeader } from "../components/ui/Card";
+import { Input } from "../components/ui/Input";
+import { Button } from "../components/ui/Button";
+import { Badge } from "../components/ui/Badge";
+import { EmptyState } from "../components/ui/EmptyState";
+import { fetchGrounds, subscribeNotifications, unsubscribeNotifications } from "../api";
+import { ApiClientError } from "../api/client";
+import { useAuth } from "../auth";
+import { useAsync } from "../hooks/useAsync";
+import { formatNumber } from "../utils/format";
+
+export function NotificationsPage() {
+  const auth = useAuth();
+  const groundsState = useAsync(() => fetchGrounds(), []);
+  const grounds = groundsState.data?.data.grounds ?? [];
+  const [groundId, setGroundId] = useState("");
+  const effectiveGroundId = groundId || grounds[0]?.ground_id || "";
+  const selectedGround = grounds.find((g) => g.ground_id === effectiveGroundId) ?? null;
+
+  const [email, setEmail] = useState(auth.userEmail ?? "");
+  const [threshold, setThreshold] = useState("10");
+  const [submitting, setSubmitting] = useState(false);
+  const [result, setResult] = useState<Awaited<ReturnType<typeof subscribeNotifications>>["data"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false);
+  const [unsubscribing, setUnsubscribing] = useState(false);
+  const [unsubscribeError, setUnsubscribeError] = useState<string | null>(null);
+  const [unsubscribeMessage, setUnsubscribeMessage] = useState<string | null>(null);
+
+  const authState =
+    !auth.isConfigured ? "Auth disabled (local mode)" : auth.isAuthenticated ? "Signed in" : "Sign in required";
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setResult(null);
+
+    const t = Number(threshold);
+    if (!effectiveGroundId) {
+      setError("Select a ground.");
+      return;
+    }
+    if (!email.trim()) {
+      setError("Email is required.");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    if (!Number.isFinite(t) || t < 1 || t > 100) {
+      setError("Score threshold must be between 1 and 100.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await subscribeNotifications({
+        ground_id: effectiveGroundId,
+        email: email.trim(),
+        score_change_threshold: t,
+      });
+      setResult(res.data);
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.status === 401) setError("Authentication required. Sign in to manage notifications.");
+        else if (err.status === 403) setError("Permission denied. You cannot manage another user's notifications.");
+        else setError(err.message);
+      } else {
+        setError(err instanceof Error ? err.message : "Request failed.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function onUnsubscribe() {
+    if (!result) return;
+    setUnsubscribeError(null);
+    setUnsubscribeMessage(null);
+    setUnsubscribing(true);
+    try {
+      const res = await unsubscribeNotifications(result.ground_id);
+      setResult(res.data);
+      setConfirmUnsubscribe(false);
+      setUnsubscribeMessage("Unsubscribed. This preference will not receive further alerts.");
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.status === 401) setUnsubscribeError("Authentication required. Sign in to manage notifications.");
+        else if (err.status === 403) setUnsubscribeError("Permission denied. You cannot manage another user's notifications.");
+        else setUnsubscribeError(err.message);
+      } else {
+        setUnsubscribeError(err instanceof Error ? err.message : "Unsubscribe failed.");
+      }
+    } finally {
+      setUnsubscribing(false);
+    }
+  }
+
+  if (groundsState.loading) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-display text-3xl text-ink">Notifications</h1>
+        <p className="text-sm text-muted">Loading grounds...</p>
+      </div>
+    );
+  }
+
+  if (groundsState.error) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-display text-3xl text-ink">Notifications</h1>
+        <EmptyState title="Unable to load grounds" description={groundsState.error.message} icon={<ShieldCheck className="h-8 w-8" />} />
+        <button type="button" onClick={groundsState.reload} className="text-sm font-medium text-accent hover:underline">
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-display text-3xl text-ink">Notifications</h1>
+          <p className="mt-1 text-sm text-muted">
+            Manage score-change alerts for a ground. Alerts are comparative planning updates, not medical safety notices.
+          </p>
+        </div>
+        <Badge tone={auth.isConfigured ? (auth.isAuthenticated ? "success" : "warn") : "neutral"}>{authState}</Badge>
+      </div>
+
+      <Card>
+        <CardHeader title="Notification setup" description="Choose a ground, email address, and score-change threshold." />
+        <form className="space-y-4" onSubmit={onSubmit}>
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted" htmlFor="groundId">
+              Ground
+            </label>
+            <select
+              id="groundId"
+              value={effectiveGroundId}
+              onChange={(e) => setGroundId(e.target.value)}
+              className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+              aria-label="Select ground"
+            >
+              {grounds.map((g) => (
+                <option key={g.ground_id} value={g.ground_id}>
+                  {g.ground_name} — {g.city}
+                </option>
+              ))}
+            </select>
+            {grounds.length === 0 && <p className="mt-1 text-xs text-muted">No grounds are registered.</p>}
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted" htmlFor="email">
+              Email
+            </label>
+            <Input
+              id="email"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@example.com"
+            />
+            <p className="mt-1 text-xs text-muted">
+              {auth.isConfigured && auth.isAuthenticated
+                ? "You manage your own subscription. The recipient email must confirm the SNS email subscription before alerts are delivered; administrators can manage other recipients."
+                : "The backend validates the email address."}
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-muted" htmlFor="threshold">
+              Score-change threshold (1-100)
+            </label>
+            <Input
+              id="threshold"
+              type="number"
+              min={1}
+              max={100}
+              step={1}
+              value={threshold}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-muted">
+              An alert is sent only when the Ground Intelligence Score moves by at least this many points or the planning status changes.
+            </p>
+          </div>
+
+          <Card className="min-w-0 bg-surface">
+            <CardHeader title="Review settings" description="Confirm the subscription request before submitting." />
+            <dl className="grid gap-2 sm:grid-cols-2 text-sm">
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted">Ground</dt>
+                <dd className="mt-1 text-ink">{selectedGround ? `${selectedGround.ground_name} (${selectedGround.ground_id})` : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email</dt>
+                <dd className="mt-1 text-ink">{email.trim() || "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted">Threshold</dt>
+                <dd className="mt-1 text-ink">{Number.isFinite(Number(threshold)) ? `${threshold} points` : "—"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium uppercase tracking-wide text-muted">Auth state</dt>
+                <dd className="mt-1 text-ink">{authState}</dd>
+              </div>
+            </dl>
+          </Card>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="submit" disabled={submitting || grounds.length === 0}>
+              {submitting ? "Saving..." : "Save preference"}
+            </Button>
+          </div>
+
+          {error && <p className="text-sm text-danger">{error}</p>}
+
+          <p className="flex items-start gap-2 text-xs text-muted">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            The first evaluation records a baseline without sending an alert. Later alerts are sent only for a material change and respect the cooldown.
+          </p>
+        </form>
+      </Card>
+
+      {result ? (
+        <Card>
+          <CardHeader title="Subscription response" description="What the backend confirmed." />
+          <dl className="grid gap-3 sm:grid-cols-2 text-sm">
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Request status</dt>
+              <dd className="mt-1 text-ink">Accepted</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Application subscription</dt>
+              <dd className="mt-1 text-ink">{result.active ? "Active" : "Inactive"}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Lifecycle state</dt>
+              <dd className="mt-1 text-ink">
+                {result.lifecycle_state ?? (result.active ? "ACTIVE" : "INACTIVE")}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Subscription ID</dt>
+              <dd className="mt-1 text-ink">{result.subscription_id}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Ground</dt>
+              <dd className="mt-1 text-ink">{result.ground_id}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email</dt>
+              <dd className="mt-1 text-ink">{result.email}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Threshold</dt>
+              <dd className="mt-1 text-ink">{formatNumber(result.score_change_threshold, 0)} points</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">SNS email confirmation</dt>
+              <dd className="mt-1 text-ink">
+                {result.sns_subscription_arn
+                  ? "Delivery registration created; recipient confirmation is still required"
+                  : "Not registered or unavailable"}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email delivery</dt>
+              <dd className="mt-1 text-ink">Not confirmed by this response</dd>
+            </div>
+          </dl>
+          <div className="mt-4 rounded-md border border-line bg-surface p-3 text-xs text-muted">
+            <p>
+              The API accepted and saved the preference. SNS email subscriptions may require confirmation by the recipient before delivery starts.
+              The response does not prove that an email was delivered.
+            </p>
+            {result.sns_subscription_arn && (
+              <p className="mt-2">Delivery ARN is present, but it is not proof of recipient confirmation or delivery.</p>
+            )}
+            {result.lifecycle_state === "PENDING_CONFIRMATION" && (
+              <p className="mt-2">SNS email confirmation is pending. No alerts are delivered until the recipient confirms.</p>
+            )}
+            {result.lifecycle_state === "CLEANUP_REQUIRED" && (
+              <p className="mt-2">Cleanup is required. An SNS subscription may still exist and needs reconciliation before delivery stops.</p>
+            )}
+            {result.lifecycle_state === "UNSUBSCRIBING" && (
+              <p className="mt-2">Unsubscribe is pending. Delivery is paused and the request can be retried.</p>
+            )}
+            {result.lifecycle_state === "REGISTRATION_FAILED" && (
+              <p className="mt-2">Delivery registration failed. Resubmit the preference to retry.</p>
+            )}
+          </div>
+          {unsubscribeMessage && <p className="mt-4 text-sm text-accent">{unsubscribeMessage}</p>}
+          {unsubscribeError && <p className="mt-4 text-sm text-danger">{unsubscribeError}</p>}
+          {result.can_unsubscribe && result.lifecycle_state !== "INACTIVE" && (
+            <div className="mt-4 space-y-3 border-t border-line pt-4">
+              {!confirmUnsubscribe ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmUnsubscribe(true)}
+                  className="rounded-md border border-danger px-4 py-2 text-sm font-medium text-danger hover:bg-danger/5"
+                >
+                  Unsubscribe
+                </button>
+              ) : (
+                <div className="rounded-md border border-danger/40 bg-danger/5 p-3">
+                  <p className="text-sm text-ink">
+                    Confirm unsubscribe for this ground. Alerts will stop after the SNS subscription is removed.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-3">
+                    <Button type="button" variant="danger" disabled={unsubscribing} onClick={() => void onUnsubscribe()}>
+                      {unsubscribing ? "Unsubscribing..." : "Confirm unsubscribe"}
+                    </Button>
+                    <Button type="button" variant="secondary" disabled={unsubscribing} onClick={() => setConfirmUnsubscribe(false)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader title="Subscription state" description="Saved preferences are not listed by the API." />
+          <p className="text-sm text-muted">
+            No subscription response is loaded yet. The backend does not expose an endpoint to list saved preferences, so this page cannot show prior subscriptions or a fake history.
+          </p>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader title="Notification transparency" description="How alerts work." />
+        <ul className="space-y-2 text-sm text-muted">
+          <li>A score-change alert means the Ground Intelligence Score moved by at least the configured threshold or the planning status changed.</li>
+          <li>The threshold is a point change in the comparative Ground Intelligence Score, not a medical safety limit.</li>
+          <li>Alerts may not be sent when the change is smaller than the threshold, when no material change occurred, during the cooldown, or when the alert signature is a duplicate.</li>
+          <li>The first evaluation records a baseline and sends no alert.</li>
+          <li>Forecast-only or unavailable data affects alert interpretation because the score and planning status depend on available data.</li>
+          <li>SNS email subscriptions may require recipient confirmation before delivery starts.</li>
+          <li>The Ground Intelligence Score is a comparative planning indicator, not a medical safety rating.</li>
+        </ul>
+      </Card>
+    </div>
+  );
+}

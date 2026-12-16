@@ -1,0 +1,1207 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Clear Air Window backend. Creates the REST API Lambda, the scheduled ingestion
+  Lambda, five DynamoDB tables, the SNS alerts topic and the EventBridge
+  Scheduler schedule that triggers ingestion.
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    Description: Stage name for the API Gateway stage and the table name suffix.
+  IngestionScheduleExpression:
+    Type: String
+    Default: rate(1 hour)
+    Description: EventBridge Scheduler expression for scheduled ingestion.
+  IngestionScheduleEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to false to create the schedule in a disabled state. The safe default is false until ingestion is tested.
+  ForecastHours:
+    Type: String
+    Default: "48"
+    Description: Forecast horizon in hours requested from Open-Meteo (6 to 48).
+  CpcbEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set to true to enable the CPCB/OGD observed AQI provider.
+  CpcbApiKey:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: data.gov.in API key. Leave empty to keep observed AQI unavailable (env provider).
+  CpcbResourceId:
+    Type: String
+    Default: 3b01bcb8-0b14-4abf-b6f2-c1bfd384ba69
+    Description: Official OGD resource id for CPCB real time AQI.
+  CpcbSecretProvider:
+    Type: String
+    Default: env
+    AllowedValues:
+      - env
+      - secretsmanager
+      - ssm
+    Description: Source for the CPCB API key in AWS (env keeps CPCB_API_KEY).
+  CpcbApiKeySecretName:
+    Type: String
+    Default: ""
+    Description: Secrets Manager secret name or SSM parameter name for the CPCB API key.
+  CpcbSecretKmsKeyArn:
+    Type: String
+    Default: ""
+    Description: Optional KMS key ARN used to decrypt the CPCB secret.
+  NotificationEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address subscribed to the SNS alerts topic.
+  NotificationGroundIds:
+    Type: String
+    Default: ""
+    Description: Comma-separated ground ids for the filtered email subscription.
+  CorsOrigins:
+    Type: String
+    Default: ""
+    Description: Comma-separated exact CORS origins for the deployed API. Required and wildcard-free in deployed stages; set the frontend origin explicitly.
+  EnableApiDocs:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Enable Swagger/OpenAPI docs for this stage.
+  EnableDataProtection:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set true to enable DynamoDB point-in-time recovery and deletion protection on all five tables. Recommended for production and shared stages; PITR adds backup storage cost.
+  LogRetentionDays:
+    Type: Number
+    Default: 14
+    AllowedValues:
+      - 1
+      - 3
+      - 5
+      - 7
+      - 14
+      - 30
+      - 60
+      - 90
+      - 120
+      - 150
+      - 180
+      - 365
+      - 400
+      - 545
+      - 731
+      - 1096
+      - 1827
+      - 2192
+      - 2557
+      - 2922
+      - 3288
+      - 3653
+    Description: CloudWatch Logs retention in days for the API and ingestion Lambda log groups.
+  EnableOperationalAlarms:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set true to create CloudWatch alarms and a dedicated operational alarms SNS topic. The user notification topic is not used for operational alerts.
+  AlarmNotificationEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address subscribed to the operational alarms SNS topic. SNS email confirmation is required before alerts arrive.
+  Api5xxAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Sum of API Gateway 5XXError in a 5-minute period that triggers the alarm.
+  Api4xxAlarmThreshold:
+    Type: Number
+    Default: 100
+    Description: Sum of API Gateway 4XXError in a 5-minute period that triggers the elevated-4xx alarm. Includes expected auth/validation failures; tune for traffic.
+  LambdaErrorAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Sum of Lambda Errors in a 5-minute period that triggers an alarm.
+  LambdaThrottleAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Sum of Lambda Throttles in a 5-minute period that triggers an alarm.
+  ApiDurationAlarmThresholdMs:
+    Type: Number
+    Default: 25000
+    Description: Maximum API Lambda duration in milliseconds that triggers the approaching-timeout alarm. API timeout is 29000 ms.
+  IngestDurationAlarmThresholdMs:
+    Type: Number
+    Default: 100000
+    Description: Maximum ingestion Lambda duration in milliseconds that triggers the approaching-timeout alarm. Ingestion timeout is 120000 ms and time budget is 100 s.
+  DynamoThrottleAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Sum of DynamoDB ThrottledRequests in a 5-minute period that triggers an alarm.
+  SnsDeliveryFailureAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Sum of SNS NumberOfNotificationsFailed in a 5-minute period that triggers an alarm.
+  IngestionFailureAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Count of logged ingestion request/provider failures in a 5-minute period that triggers an alarm.
+  NotificationPublishFailureAlarmThreshold:
+    Type: Number
+    Default: 1
+    Description: Count of logged notification publish failures in a 5-minute period that triggers an alarm.
+  EnableBudget:
+    Type: String
+    Default: "false"
+    AllowedValues:
+      - "true"
+      - "false"
+    Description: Set true to create an optional AWS Cost Budget. Budgets alerts can be delayed and are not hard spending caps.
+  MonthlyBudgetAmount:
+    Type: Number
+    Default: 20
+    Description: Monthly AWS budget amount in USD for your development estimate. Verify current AWS pricing and set your own limit.
+  BudgetAlertEmail:
+    Type: String
+    Default: ""
+    Description: Optional email address for budget alerts. Leave empty to create the budget without email notifications.
+  BudgetWarningThresholdPercent1:
+    Type: Number
+    Default: 50
+    Description: First AWS Budget notification threshold as a percentage of the monthly amount.
+  BudgetWarningThresholdPercent2:
+    Type: Number
+    Default: 80
+    Description: Second AWS Budget notification threshold as a percentage of the monthly amount.
+  BudgetWarningThresholdPercent3:
+    Type: Number
+    Default: 100
+    Description: Third AWS Budget notification threshold as a percentage of the monthly amount.
+
+Conditions:
+  HasNotificationEmail: !Not [!Equals [!Ref NotificationEmail, ""]]
+  HasNotificationGroundsFilter: !Not [!Equals [!Ref NotificationGroundIds, ""]]
+  HasFilteredEmailSubscription: !And
+    - !Condition HasNotificationEmail
+    - !Condition HasNotificationGroundsFilter
+  ScheduleEnabled: !Equals [!Ref IngestionScheduleEnabled, "true"]
+  DataProtectionEnabled: !Equals [!Ref EnableDataProtection, "true"]
+  OperationalAlarmsEnabled: !Equals [!Ref EnableOperationalAlarms, "true"]
+  HasAlarmNotificationEmail: !Not [!Equals [!Ref AlarmNotificationEmail, ""]]
+  OperationalAlarmEmailEnabled: !And
+    - !Condition OperationalAlarmsEnabled
+    - !Condition HasAlarmNotificationEmail
+  BudgetEnabled: !Equals [!Ref EnableBudget, "true"]
+  BudgetEmailConfigured: !Not [!Equals [!Ref BudgetAlertEmail, ""]]
+  CpcbEnabledCondition: !Equals [!Ref CpcbEnabled, "true"]
+  HasCpcbSecretName: !Not [!Equals [!Ref CpcbApiKeySecretName, ""]]
+  HasCpcbKmsKeyArn: !Not [!Equals [!Ref CpcbSecretKmsKeyArn, ""]]
+  HasCpcbKmsKey: !And
+    - !Condition CpcbEnabledCondition
+    - !Condition HasCpcbKmsKeyArn
+  CpcbSecretsManager: !Equals [!Ref CpcbSecretProvider, "secretsmanager"]
+  CpcbSsm: !Equals [!Ref CpcbSecretProvider, "ssm"]
+  HasCpcbSecretsManagerSecret: !And
+    - !Condition CpcbEnabledCondition
+    - !Condition HasCpcbSecretName
+    - !Condition CpcbSecretsManager
+  HasCpcbSsmSecret: !And
+    - !Condition CpcbEnabledCondition
+    - !Condition HasCpcbSecretName
+    - !Condition CpcbSsm
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    MemorySize: 512
+    Timeout: 30
+    Environment:
+      Variables:
+        APP_ENV: !Ref StageName
+        # Every SAM deployment is a deployed environment. Local uvicorn runs keep
+        # the default DEPLOYMENT_TARGET=local and can explicitly disable auth.
+        DEPLOYMENT_TARGET: aws
+        LOG_LEVEL: INFO
+        CORS_ORIGINS: !Ref CorsOrigins
+        ENABLE_API_DOCS: !Ref EnableApiDocs
+        COGNITO_REGION: !Ref AWS::Region
+        COGNITO_USER_POOL_ID: !Ref UserPool
+        COGNITO_APP_CLIENT_ID: !Ref UserPoolClient
+        MOCK_MODE: "false"
+        AUTO_SEED_MOCK: "false"
+        STORAGE_BACKEND: dynamodb
+        DEFAULT_TIMEZONE: Asia/Kolkata
+        GROUNDS_TABLE: !Sub "clear-air-window-${StageName}-grounds"
+        OBSERVATIONS_TABLE: !Sub "clear-air-window-${StageName}-observations"
+        FORECASTS_TABLE: !Sub "clear-air-window-${StageName}-forecasts"
+        RECOMMENDATIONS_TABLE: !Sub "clear-air-window-${StageName}-recommendations"
+        NOTIFICATIONS_TABLE: !Sub "clear-air-window-${StageName}-notification-preferences"
+        SNS_TOPIC_ARN: !Ref AlertsTopic
+        FORECAST_HOURS: !Ref ForecastHours
+        FORECAST_TTL_HOURS: "168"
+        FORECAST_STALE_AFTER_MINUTES: "360"
+        OBSERVED_STALE_AFTER_MINUTES: "360"
+        OPEN_METEO_TIMEOUT_SECONDS: "10"
+        HTTP_MAX_ATTEMPTS: "3"
+        HTTP_BACKOFF_BASE_SECONDS: "0.5"
+        HTTP_BACKOFF_MAX_SECONDS: "8"
+        CPCB_ENABLED: !Ref CpcbEnabled
+        CPCB_API_KEY: !Ref CpcbApiKey
+        CPCB_RESOURCE_ID: !Ref CpcbResourceId
+        CPCB_BASE_URL: https://api.data.gov.in/resource
+        CPCB_LIMIT: "100"
+        CPCB_MAX_PAGES: "10"
+        CPCB_TIMEOUT_SECONDS: "15"
+        CPCB_SECRET_PROVIDER: !Ref CpcbSecretProvider
+        CPCB_API_KEY_SECRET_NAME: !Ref CpcbApiKeySecretName
+        WEIGHT_OBSERVED: "0.40"
+        WEIGHT_FORECAST: "0.30"
+        WEIGHT_FRESHNESS: "0.15"
+        WEIGHT_STATION: "0.15"
+        PROXIMITY_RADIUS_KM: "25"
+        CONFIDENCE_WEIGHT_SOURCE: "0.20"
+        CONFIDENCE_WEIGHT_FRESHNESS: "0.25"
+        CONFIDENCE_WEIGHT_PROXIMITY: "0.15"
+        CONFIDENCE_WEIGHT_COVERAGE: "0.25"
+        CONFIDENCE_WEIGHT_MISSING: "0.15"
+        DEFAULT_PRACTICE_HORIZON_HOURS: "24"
+        MAX_PRACTICE_HORIZON_HOURS: "48"
+        DEFAULT_WINDOW_HOURS: "3"
+        DEFAULT_WINDOW_LIMIT: "5"
+        MAX_COMPARE_GROUNDS: "10"
+        RECOMMENDATION_TTL_HOURS: "24"
+        INGESTION_TIME_BUDGET_SECONDS: "100"
+    Tags:
+      Project: clear-air-window
+      Stage: !Ref StageName
+
+Resources:
+  # ------------------------------------------------------------------ DynamoDB
+  GroundsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "clear-air-window-${StageName}-grounds"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      # Production/shared stages set EnableDataProtection=true. Development keeps
+      # the cheaper defaults until the parameter is explicitly enabled.
+      DeletionProtectionEnabled: !If [DataProtectionEnabled, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [DataProtectionEnabled, true, false]
+      AttributeDefinitions:
+        - AttributeName: ground_id
+          AttributeType: S
+        - AttributeName: city
+          AttributeType: S
+        - AttributeName: record_type
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ground_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: city-index
+          KeySchema:
+            - AttributeName: city
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: all-grounds-index
+          KeySchema:
+            - AttributeName: record_type
+              KeyType: HASH
+            - AttributeName: ground_id
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  ForecastsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "clear-air-window-${StageName}-forecasts"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      # Production/shared stages set EnableDataProtection=true. Development keeps
+      # the cheaper defaults until the parameter is explicitly enabled.
+      DeletionProtectionEnabled: !If [DataProtectionEnabled, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [DataProtectionEnabled, true, false]
+      AttributeDefinitions:
+        - AttributeName: ground_id
+          AttributeType: S
+        - AttributeName: forecast_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ground_id
+          KeyType: HASH
+        - AttributeName: forecast_at
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  ObservationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "clear-air-window-${StageName}-observations"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      # Production/shared stages set EnableDataProtection=true. Development keeps
+      # the cheaper defaults until the parameter is explicitly enabled.
+      DeletionProtectionEnabled: !If [DataProtectionEnabled, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [DataProtectionEnabled, true, false]
+      AttributeDefinitions:
+        - AttributeName: ground_id
+          AttributeType: S
+        - AttributeName: observed_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ground_id
+          KeyType: HASH
+        - AttributeName: observed_at
+          KeyType: RANGE
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  RecommendationsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "clear-air-window-${StageName}-recommendations"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      # Production/shared stages set EnableDataProtection=true. Development keeps
+      # the cheaper defaults until the parameter is explicitly enabled.
+      DeletionProtectionEnabled: !If [DataProtectionEnabled, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [DataProtectionEnabled, true, false]
+      AttributeDefinitions:
+        - AttributeName: recommendation_key
+          AttributeType: S
+        - AttributeName: computed_at
+          AttributeType: S
+      KeySchema:
+        - AttributeName: recommendation_key
+          KeyType: HASH
+        - AttributeName: computed_at
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expires_at
+        Enabled: true
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  NotificationPreferencesTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "clear-air-window-${StageName}-notification-preferences"
+      BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      # Production/shared stages set EnableDataProtection=true. Development keeps
+      # the cheaper defaults until the parameter is explicitly enabled.
+      DeletionProtectionEnabled: !If [DataProtectionEnabled, true, false]
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: !If [DataProtectionEnabled, true, false]
+      AttributeDefinitions:
+        - AttributeName: ground_id
+          AttributeType: S
+        - AttributeName: subscription_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: ground_id
+          KeyType: HASH
+        - AttributeName: subscription_id
+          KeyType: RANGE
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  # ------------------------------------------------------------------ SNS
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "clear-air-window-${StageName}-alerts"
+      DisplayName: Clear Air Window alerts
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  # Operator-managed static subscription. Use a dedicated operator recipient that
+  # is not also used for self-service preferences; the application manages dynamic
+  # subscriptions separately and does not record an owner for this resource.
+  AlertEmailFilteredSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasFilteredEmailSubscription
+    Properties:
+      TopicArn: !Ref AlertsTopic
+      Protocol: email
+      Endpoint: !Ref NotificationEmail
+      FilterPolicyScope: MessageAttributes
+      FilterPolicy:
+        ground_id: !Split [",", !Ref NotificationGroundIds]
+
+  # Dedicated operational alarm topic. It is separate from AlertsTopic and never
+  # sends user notification alerts. The optional email requires SNS confirmation.
+  OpsAlarmTopic:
+    Type: AWS::SNS::Topic
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      TopicName: !Sub "clear-air-window-${StageName}-ops-alarms"
+      DisplayName: VAYORA operational alarms
+      KmsMasterKeyId: alias/aws/sns
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  OpsAlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: OperationalAlarmEmailEnabled
+    Properties:
+      TopicArn: !Ref OpsAlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmNotificationEmail
+
+  # ------------------------------------------------------------------ API
+  ClearAirApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: !Sub "clear-air-window-${StageName}-api"
+      StageName: !Ref StageName
+      Auth:
+        Authorizers:
+          VayoraCognitoAuthorizer:
+            UserPoolArn: !GetAtt UserPool.Arn
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: 50
+          ThrottlingBurstLimit: 100
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.12
+    Properties:
+      FunctionName: !Sub "clear-air-window-${StageName}-api"
+      Description: FastAPI REST API behind API Gateway (Mangum adapter).
+      CodeUri: ../
+      Handler: app.handlers.recommendation_handler.handler
+      Timeout: 29
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt GroundsTable.Arn
+                - !Sub "${GroundsTable.Arn}/index/*"
+                - !GetAtt ForecastsTable.Arn
+                - !GetAtt ObservationsTable.Arn
+                - !GetAtt RecommendationsTable.Arn
+                - !GetAtt NotificationPreferencesTable.Arn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Subscribe
+                - sns:Unsubscribe
+                - sns:ListSubscriptionsByTopic
+                - sns:GetSubscriptionAttributes
+              Resource: !Ref AlertsTopic
+      Tags:
+        Project: clear-air-window
+        Stage: !Ref StageName
+      Events:
+        ApiRoot:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ClearAirApi
+            Path: /
+            Method: ANY
+        ApiProxy:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ClearAirApi
+            Path: /{proxy+}
+            Method: ANY
+        CreateGround:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ClearAirApi
+            Path: /grounds
+            Method: POST
+            Auth:
+              Authorizer: VayoraCognitoAuthorizer
+        SubscribeNotifications:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ClearAirApi
+            Path: /notifications/subscribe
+            Method: POST
+            Auth:
+              Authorizer: VayoraCognitoAuthorizer
+        UnsubscribeNotifications:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ClearAirApi
+            Path: /notifications/subscribe/{ground_id}
+            Method: DELETE
+            Auth:
+              Authorizer: VayoraCognitoAuthorizer
+
+  # ------------------------------------------------------------------ ingestion
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: python3.12
+    Properties:
+      FunctionName: !Sub "clear-air-window-${StageName}-ingest"
+      Description: Scheduled ingestion of forecast and observed air quality, plus alerts.
+      CodeUri: ../
+      Handler: app.handlers.ingest_handler.handler
+      Timeout: 120
+      Environment:
+        Variables:
+          SNS_TOPIC_ARN: !Ref AlertsTopic
+          NOTIFICATION_SCORE_CHANGE_THRESHOLD: "10"
+          NOTIFICATION_COOLDOWN_MINUTES: "180"
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:BatchWriteItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt GroundsTable.Arn
+                - !Sub "${GroundsTable.Arn}/index/*"
+                - !GetAtt ForecastsTable.Arn
+                - !GetAtt ObservationsTable.Arn
+                - !GetAtt RecommendationsTable.Arn
+                - !GetAtt NotificationPreferencesTable.Arn
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Publish
+              Resource: !Ref AlertsTopic
+        - !If
+            - HasCpcbSecretsManagerSecret
+            - Statement:
+                - Effect: Allow
+                  Action:
+                    - secretsmanager:GetSecretValue
+                  # Secrets Manager appends a hyphen plus six random characters to
+                  # the secret name in its ARN. Restrict the resource to that exact
+                  # suffix shape instead of an open-ended '*' wildcard.
+                  Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${CpcbApiKeySecretName}-??????"
+            - !Ref "AWS::NoValue"
+        - !If
+            - HasCpcbSsmSecret
+            - Statement:
+                - Effect: Allow
+                  Action:
+                    - ssm:GetParameter
+                  Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/${CpcbApiKeySecretName}"
+            - !Ref "AWS::NoValue"
+        - !If
+            - HasCpcbKmsKey
+            - Statement:
+                - Effect: Allow
+                  Action:
+                    - kms:Decrypt
+                  Resource: !Ref CpcbSecretKmsKeyArn
+            - !Ref "AWS::NoValue"
+      Tags:
+        Project: clear-air-window
+        Stage: !Ref StageName
+
+  # ------------------------------------------------------------------ schedule
+  SchedulerInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: invoke-ingest-function
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: lambda:InvokeFunction
+                Resource:
+                  - !GetAtt IngestFunction.Arn
+                  - !Sub "${IngestFunction.Arn}:*"
+      Tags:
+        - Key: Project
+          Value: clear-air-window
+        - Key: Stage
+          Value: !Ref StageName
+
+  HourlyIngestionSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "clear-air-window-${StageName}-ingestion"
+      Description: Runs Clear Air Window ingestion on schedule.
+      State: !If [ScheduleEnabled, ENABLED, DISABLED]
+      ScheduleExpression: !Ref IngestionScheduleExpression
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      Target:
+        Arn: !GetAtt IngestFunction.Arn
+        RoleArn: !GetAtt SchedulerInvokeRole.Arn
+
+  # ------------------------------------------------------------------ logs
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ApiFunction}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  IngestFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${IngestFunction}"
+      RetentionInDays: !Ref LogRetentionDays
+
+  IngestionRequestFailureMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      LogGroupName: !Ref IngestFunctionLogGroup
+      FilterPattern: '{ $.event = "ingestion_request_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Vayora/Operations
+          MetricName: IngestionRequestFailures
+          MetricValue: "1"
+          DefaultValue: 0
+
+  ForecastIngestionFailureMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      LogGroupName: !Ref IngestFunctionLogGroup
+      FilterPattern: '{ $.event = "forecast_ingestion_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Vayora/Operations
+          MetricName: ForecastIngestionFailures
+          MetricValue: "1"
+          DefaultValue: 0
+
+  NotificationPublishFailureMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      LogGroupName: !Ref IngestFunctionLogGroup
+      FilterPattern: '{ $.event = "notification_publish_failed" }'
+      MetricTransformations:
+        - MetricNamespace: Vayora/Operations
+          MetricName: NotificationPublishFailures
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # ------------------------------------------------------------------ alarms
+  # All alarms are optional and stage-aware through EnableOperationalAlarms.
+  # Low-traffic metrics treat missing data as not breaching to avoid noise.
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-api-5xx"
+      AlarmDescription: API Gateway 5xx errors in a 5-minute period.
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "clear-air-window-${StageName}-api"
+        - Name: Stage
+          Value: !Ref StageName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref Api5xxAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  Api4xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-api-4xx-elevated"
+      AlarmDescription: Elevated API Gateway 4xx errors; includes expected auth and validation failures. Tune for traffic.
+      Namespace: AWS/ApiGateway
+      MetricName: 4XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub "clear-air-window-${StageName}-api"
+        - Name: Stage
+          Value: !Ref StageName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref Api4xxAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ApiFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-api-errors"
+      AlarmDescription: API Lambda invocation errors in a 5-minute period.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LambdaErrorAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  IngestFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-ingest-errors"
+      AlarmDescription: Ingestion Lambda invocation errors in a 5-minute period.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LambdaErrorAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ApiFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-api-throttles"
+      AlarmDescription: API Lambda throttles in a 5-minute period.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LambdaThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  IngestFunctionThrottlesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-ingest-throttles"
+      AlarmDescription: Ingestion Lambda throttles in a 5-minute period.
+      Namespace: AWS/Lambda
+      MetricName: Throttles
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref LambdaThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ApiFunctionDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-api-duration"
+      AlarmDescription: API Lambda maximum duration approached the 29-second timeout.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ApiFunction
+      Statistic: Maximum
+      Unit: Milliseconds
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref ApiDurationAlarmThresholdMs
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  IngestFunctionDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-ingest-duration"
+      AlarmDescription: Ingestion Lambda maximum duration approached the 120-second timeout and 100-second time budget.
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref IngestFunction
+      Statistic: Maximum
+      Unit: Milliseconds
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref IngestDurationAlarmThresholdMs
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  GroundsTableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-grounds-throttle"
+      AlarmDescription: DynamoDB throttled requests on the grounds table in a 5-minute period.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref GroundsTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DynamoThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ForecastsTableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-forecasts-throttle"
+      AlarmDescription: DynamoDB throttled requests on the forecasts table in a 5-minute period.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref ForecastsTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DynamoThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ObservationsTableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-observations-throttle"
+      AlarmDescription: DynamoDB throttled requests on the observations table in a 5-minute period.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref ObservationsTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DynamoThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  RecommendationsTableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-recommendations-throttle"
+      AlarmDescription: DynamoDB throttled requests on the recommendations table in a 5-minute period.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref RecommendationsTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DynamoThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  NotificationPreferencesTableThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-notification-preferences-throttle"
+      AlarmDescription: DynamoDB throttled requests on the notification preferences table in a 5-minute period.
+      Namespace: AWS/DynamoDB
+      MetricName: ThrottledRequests
+      Dimensions:
+        - Name: TableName
+          Value: !Ref NotificationPreferencesTable
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref DynamoThrottleAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  SnsDeliveryFailuresAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-sns-delivery-failed"
+      AlarmDescription: SNS notification delivery failures for the user alerts topic in a 5-minute period.
+      Namespace: AWS/SNS
+      MetricName: NumberOfNotificationsFailed
+      Dimensions:
+        - Name: TopicName
+          Value: !Sub "clear-air-window-${StageName}-alerts"
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref SnsDeliveryFailureAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  IngestionRequestFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-ingestion-request-failed"
+      AlarmDescription: Logged ingestion request failures from the ingestion handler.
+      Namespace: Vayora/Operations
+      MetricName: IngestionRequestFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref IngestionFailureAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  ForecastIngestionFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-forecast-ingestion-failed"
+      AlarmDescription: Logged forecast provider ingestion failures from the ingestion Lambda.
+      Namespace: Vayora/Operations
+      MetricName: ForecastIngestionFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref IngestionFailureAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  NotificationPublishFailureAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: OperationalAlarmsEnabled
+    Properties:
+      AlarmName: !Sub "clear-air-window-${StageName}-notification-publish-failed"
+      AlarmDescription: Logged notification publish failures from the ingestion Lambda.
+      Namespace: Vayora/Operations
+      MetricName: NotificationPublishFailures
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref NotificationPublishFailureAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref OpsAlarmTopic
+
+  # ------------------------------------------------------------------ budget
+  # Optional cost budget. AWS Budgets notifications are delayed and are not a
+  # hard spending cap. No budget is created unless EnableBudget=true.
+  MonthlyCostBudget:
+    Type: AWS::Budgets::Budget
+    Condition: BudgetEnabled
+    Properties:
+      Budget:
+        BudgetName: !Sub "clear-air-window-${StageName}-monthly-budget"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetAmount
+          Unit: USD
+      NotificationsWithSubscribers: !If
+        - BudgetEmailConfigured
+        - - Notification:
+              ComparisonOperator: GREATER_THAN
+              NotificationType: ACTUAL
+              Threshold: !Ref BudgetWarningThresholdPercent1
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - Address: !Ref BudgetAlertEmail
+                SubscriptionType: EMAIL
+          - Notification:
+              ComparisonOperator: GREATER_THAN
+              NotificationType: ACTUAL
+              Threshold: !Ref BudgetWarningThresholdPercent2
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - Address: !Ref BudgetAlertEmail
+                SubscriptionType: EMAIL
+          - Notification:
+              ComparisonOperator: GREATER_THAN
+              NotificationType: ACTUAL
+              Threshold: !Ref BudgetWarningThresholdPercent3
+              ThresholdType: PERCENTAGE
+            Subscribers:
+              - Address: !Ref BudgetAlertEmail
+                SubscriptionType: EMAIL
+        - !Ref "AWS::NoValue"
+
+  # ------------------------------------------------------------------ authentication
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "clear-air-window-${StageName}-users"
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 12
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: true
+          RequireUppercase: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub "clear-air-window-${StageName}-api"
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref UserPool
+      Description: Administrators who can register grounds.
+
+Outputs:
+  ApiUrl:
+    Description: Base URL of the REST API stage.
+    Value: !Sub "https://${ClearAirApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  UserPoolId:
+    Description: Cognito User Pool ID for the frontend build and admin-group setup.
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Description: Cognito App Client ID for the frontend build.
+    Value: !Ref UserPoolClient
+  ApiFunctionName:
+    Value: !Ref ApiFunction
+  IngestFunctionName:
+    Value: !Ref IngestFunction
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
+  OpsAlarmTopicArn:
+    Condition: OperationalAlarmsEnabled
+    Description: Dedicated operational alarm SNS topic ARN when alarms are enabled.
+    Value: !Ref OpsAlarmTopic
+  IngestionScheduleName:
+    Value: !Ref HourlyIngestionSchedule
+  GroundsTableName:
+    Value: !Ref GroundsTable
+  ForecastsTableName:
+    Value: !Ref ForecastsTable
+  ObservationsTableName:
+    Value: !Ref ObservationsTable
+  RecommendationsTableName:
+    Value: !Ref RecommendationsTable
+  NotificationPreferencesTableName:
+    Value: !Ref NotificationPreferencesTable

@@ -1,0 +1,2 @@
+# Test-only dependency (not needed in Lambda runtime)
+moto[dynamodb]>=5.0,<6.0
