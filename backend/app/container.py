@@ -25,6 +25,7 @@ from app.services.notification_service import (
     SnsSubscriptionManager,
 )
 from app.services.open_meteo import OpenMeteoProvider
+from app.services.practice_session_service import PracticeSessionService
 from app.services.practice_window_engine import PracticeWindowEngine
 from app.services.ranking_engine import RankingEngine
 from app.utils.datetime_utils import utc_now
@@ -107,6 +108,15 @@ class Container:
             settings,
             publisher=self.publisher,
             registrar=self.registrar,
+            now_fn=now_fn,
+        )
+        self.practice_session_service = PracticeSessionService(
+            self.repository,
+            settings,
+            self.ground_service,
+            self.window_engine,
+            self.confidence_engine,
+            validator=self.validator,
             now_fn=now_fn,
         )
         self.ingestion_service = IngestionService(

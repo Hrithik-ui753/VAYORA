@@ -1,13 +1,23 @@
 import { apiRequest } from "./client";
+import { isAuthRequired } from "../auth/config";
 import type {
   AirQualityResponse,
   CityRecommendationsResult,
+  ConfirmReplanResult,
+  CreatePracticeSessionResult,
   Ground,
   GroundComparisonResult,
   HealthResult,
   NotificationSubscription,
   NotificationSubscriptionRequest,
+  PracticeSession,
+  PracticeSessionCreateRequest,
+  PracticeSessionList,
+  PracticeWindowRecommendations,
   PracticeWindowsResult,
+  ReplanConfirmRequest,
+  ReplanEvaluation,
+  ReplanHistoryResponse,
 } from "../types";
 
 export async function fetchHealth() {
@@ -52,17 +62,74 @@ export async function subscribeNotifications(payload: NotificationSubscriptionRe
   return apiRequest<NotificationSubscription>("/notifications/subscribe", {
     method: "POST",
     body: payload,
-    requireAuth: true,
+    requireAuth: isAuthRequired(),
   });
 }
 
 export async function unsubscribeNotifications(groundId: string) {
   return apiRequest<NotificationSubscription>(`/notifications/subscribe/${encodeURIComponent(groundId)}`, {
     method: "DELETE",
-    requireAuth: true,
+    requireAuth: isAuthRequired(),
   });
 }
 
 export async function createGround(payload: Record<string, unknown>) {
-  return apiRequest<Ground>("/grounds", { method: "POST", body: payload, requireAuth: true });
+  return apiRequest<Ground>("/grounds", {
+    method: "POST",
+    body: payload,
+    requireAuth: isAuthRequired(),
+  });
+}
+
+export async function fetchPracticeSessionRecommendations(groundId: string, durationHours: number) {
+  const q = new URLSearchParams({
+    ground_id: groundId,
+    duration_hours: String(durationHours),
+  });
+  return apiRequest<PracticeWindowRecommendations>(
+    `/practice-sessions/recommendations?${q.toString()}`
+  );
+}
+
+export async function createPracticeSession(payload: PracticeSessionCreateRequest) {
+  return apiRequest<CreatePracticeSessionResult>("/practice-sessions", {
+    method: "POST",
+    body: payload,
+    requireAuth: isAuthRequired(),
+  });
+}
+
+export async function fetchPracticeSessions() {
+  return apiRequest<PracticeSessionList>("/practice-sessions", { requireAuth: isAuthRequired() });
+}
+
+export async function fetchPracticeSession(sessionId: string) {
+  return apiRequest<PracticeSession>(
+    `/practice-sessions/${encodeURIComponent(sessionId)}`,
+    { requireAuth: isAuthRequired() }
+  );
+}
+
+export async function evaluatePracticeSessionReplan(sessionId: string) {
+  return apiRequest<ReplanEvaluation>(
+    `/practice-sessions/${encodeURIComponent(sessionId)}/replan`,
+    { method: "POST", requireAuth: isAuthRequired() }
+  );
+}
+
+export async function confirmPracticeSessionReplan(
+  sessionId: string,
+  payload: ReplanConfirmRequest
+) {
+  return apiRequest<ConfirmReplanResult>(
+    `/practice-sessions/${encodeURIComponent(sessionId)}/replan/confirm`,
+    { method: "POST", body: payload, requireAuth: isAuthRequired() }
+  );
+}
+
+export async function fetchPracticeSessionReplanHistory(sessionId: string) {
+  return apiRequest<ReplanHistoryResponse>(
+    `/practice-sessions/${encodeURIComponent(sessionId)}/replan-history`,
+    { requireAuth: isAuthRequired() }
+  );
 }

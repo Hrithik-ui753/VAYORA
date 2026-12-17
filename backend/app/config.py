@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     http_backoff_max_seconds: float = Field(default=8.0, ge=0)
     forecast_hours: int = Field(default=48, ge=6, le=48)
     forecast_ttl_hours: int = Field(default=168, ge=1)
+    # Dated forecast-run snapshots are kept for evaluation/backtesting. They share
+    # the forecasts table and its TTL attribute, but use a longer retention window.
+    forecast_snapshot_retention_days: int = Field(default=30, ge=1, le=365)
     forecast_stale_after_minutes: int = Field(default=360, ge=1)
     observed_stale_after_minutes: int = Field(default=360, ge=1)
     default_timezone: str = "Asia/Kolkata"
@@ -104,6 +107,9 @@ class Settings(BaseSettings):
     max_practice_horizon_hours: int = Field(default=48, ge=6, le=48)
     default_window_hours: int = Field(default=3, ge=1, le=6)
     default_window_limit: int = Field(default=5, ge=1, le=10)
+
+    # Practice session planning
+    practice_session_max_days_ahead: int = Field(default=14, ge=1, le=90)
 
     # Limits and cache
     max_compare_grounds: int = Field(default=10, ge=2, le=20)

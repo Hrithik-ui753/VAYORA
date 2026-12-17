@@ -259,3 +259,180 @@ export interface NotificationSubscriptionRequest {
   email: string;
   score_change_threshold?: number | null;
 }
+
+// ------------------------------------------------------------------ practice sessions (Phase 6.2)
+export type PracticeType = "batting" | "bowling" | "fielding" | "general_practice";
+export type SessionStatus = "planned" | "replanned";
+export type WindowEvaluationStatus =
+  | "available"
+  | "stale"
+  | "incomplete"
+  | "unavailable"
+  | "outside_forecast_horizon";
+
+export interface ForecastFreshness {
+  available: boolean;
+  source: string | null;
+  source_type: string | null;
+  is_mock: boolean;
+  fetched_at: string | null;
+  data_age_minutes: number | null;
+  stale_after_minutes: number;
+  is_stale: boolean;
+  validation_status: string;
+  horizon_start: string | null;
+  horizon_end: string | null;
+  usable_slot_count: number;
+}
+
+export interface WindowEvaluation {
+  ground_id: string;
+  ground_name: string;
+  duration_hours: number;
+  start: string;
+  end: string;
+  available: boolean;
+  status: WindowEvaluationStatus;
+  score: number | null;
+  confidence: Confidence;
+  data_freshness: ForecastFreshness;
+  missing_data: string[];
+  stale_data: string[];
+  warnings: string[];
+  pollutants_considered: string[];
+  explanation: string;
+}
+
+export interface PracticeWindowRecommendations {
+  ground_id: string;
+  ground_name: string;
+  generated_at: string;
+  duration_hours: number;
+  horizon_hours: number;
+  available: boolean;
+  windows: PracticeWindow[];
+  confidence: Confidence;
+  data_freshness: ForecastFreshness;
+  missing_data: string[];
+  stale_data: string[];
+  warnings: string[];
+  limitations: string[];
+  explanation: string;
+  notes: string[];
+}
+
+export interface PracticeSessionCreateRequest {
+  ground_id: string;
+  planned_start: string;
+  duration_hours: number;
+  practice_type?: PracticeType;
+}
+
+export interface ReplanAlternative {
+  alternative_id: string;
+  rank: number;
+  start: string;
+  end: string;
+  score: number;
+  confidence: Confidence;
+  data_freshness: ForecastFreshness;
+  pollutants_considered: string[];
+  warnings: string[];
+  missing_data: string[];
+  stale_data: string[];
+  explanation: string;
+  comparison_summary: string;
+  score_delta_vs_original: number | null;
+}
+
+export interface ReplanRecord {
+  replan_id: string;
+  sequence: number;
+  decided_at: string;
+  selected_alternative_id: string | null;
+  original_window: WindowEvaluation;
+  replacement_window: WindowEvaluation;
+  reason: string;
+  comparison_summary: string;
+  session_version_before: number;
+}
+
+export interface PracticeSession {
+  session_id: string;
+  ground_id: string;
+  ground_name: string;
+  planned_start: string;
+  planned_end: string;
+  original_planned_start: string;
+  original_planned_end: string;
+  duration_hours: number;
+  practice_type: PracticeType;
+  status: SessionStatus;
+  version: number;
+  created_at: string;
+  updated_at: string;
+  last_replanned_at: string | null;
+  replan_count: number;
+  replan_history: ReplanRecord[];
+  planned_date: string;
+  preferred_start_time: string;
+}
+
+export interface PracticeSessionList {
+  count: number;
+  sessions: PracticeSession[];
+}
+
+export interface CreatePracticeSessionResult {
+  session: PracticeSession;
+  evaluation: WindowEvaluation;
+  recommendations: PracticeWindowRecommendations;
+}
+
+export interface ReplanEvaluation {
+  session_id: string;
+  ground_id: string;
+  ground_name: string;
+  evaluated_at: string;
+  session_version: number;
+  requires_confirmation: boolean;
+  available: boolean;
+  original_evaluation: WindowEvaluation;
+  alternatives: ReplanAlternative[];
+  no_alternative_reason: string | null;
+  confidence: Confidence;
+  data_freshness: ForecastFreshness;
+  missing_data: string[];
+  stale_data: string[];
+  warnings: string[];
+  limitations: string[];
+  explanation: string;
+  notes: string[];
+}
+
+export interface ReplanConfirmRequest {
+  expected_version: number;
+  replacement_start: string;
+  alternative_window_id?: string | null;
+  reason?: string | null;
+}
+
+export interface ConfirmReplanResult {
+  session: PracticeSession;
+  decision: ReplanRecord;
+}
+
+export interface ReplanHistoryResponse {
+  session_id: string;
+  ground_id: string;
+  ground_name: string;
+  status: SessionStatus;
+  version: number;
+  original_planned_start: string;
+  original_planned_end: string;
+  current_planned_start: string;
+  current_planned_end: string;
+  last_replanned_at: string | null;
+  count: number;
+  history: ReplanRecord[];
+}

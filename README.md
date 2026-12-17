@@ -35,6 +35,7 @@ VAYORA (internally **Clear Air Window**) is an environmental intelligence platfo
 - **Ground comparison:** score and rank 2–10 grounds with the Ground Intelligence Score, including forecast-only handling.
 - **Air quality views:** observed CPCB/OGD AQI (when enabled) and hourly Open-Meteo air-quality forecasts.
 - **Practice windows:** rank hourly slots and non-overlapping contiguous practice windows.
+- **Practice sessions:** plan owner-scoped practice sessions with exact-window evaluation, duration-aware recommendations, explainable replanning alternatives, explicit user confirmation, optimistic version checks and session/replan history.
 - **City recommendations:** city-level ranking with planning status and best practice window.
 - **Confidence reporting:** separate confidence level and score with data source, freshness, proximity, coverage and missing-data factors.
 - **Notifications:** per-ground email subscriptions with score-change thresholds, cooldowns and SNS filter policies.
@@ -126,7 +127,7 @@ flowchart TB
 | --- | --- | --- |
 | API entry | `backend/app/main.py`, `app/api/routes.py`, `app/handlers/recommendation_handler.py` | FastAPI app, response envelope, CORS, request limits, Mangum API Lambda handler |
 | Configuration | `app/config.py`, `app/container.py` | Pydantic settings, fail-closed deployed config validation, dependency wiring |
-| Domain services | `ground_service.py`, `ingestion_service.py`, `intelligence_service.py`, `ranking_engine.py`, `practice_window_engine.py`, `scoring.py`, `confidence_engine.py`, `data_validator.py` | Ground registry, scoring, confidence, rankings, windows, validation |
+| Domain services | `ground_service.py`, `ingestion_service.py`, `intelligence_service.py`, `ranking_engine.py`, `practice_window_engine.py`, `practice_session_service.py`, `scoring.py`, `confidence_engine.py`, `data_validator.py` | Ground registry, scoring, confidence, rankings, windows, practice session planning/replanning, validation |
 | Providers | `open_meteo.py`, `cpcb_provider.py`, `mock_providers.py`, `http_client.py`, `secret_provider.py` | External forecast/observed data, retries/backoff, secret resolution |
 | Persistence | `app/repositories/` | Repository interface, in-memory implementation, DynamoDB implementation |
 | Notifications | `notification_service.py`, `auth.py` | SNS subscription lifecycle, alert evaluation, Cognito JWT verification |
@@ -291,10 +292,12 @@ DynamoDB details:
 | Grounds | `ground_id` | — | `city-index` (`city`), `all-grounds-index` (`record_type`, `ground_id`) | — | On-demand / SSE |
 | Forecasts | `ground_id` | `forecast_at` | — | `expires_at` | On-demand / SSE |
 | Observations | `ground_id` | `observed_at` | — | — | On-demand / SSE |
-| Recommendations | `recommendation_key` | `computed_at` | — | `expires_at` | On-demand / SSE |
+| Recommendations (also stores practice sessions) | `recommendation_key` | `computed_at` | — | `expires_at` for cache items only | On-demand / SSE |
 | NotificationPreferences | `ground_id` | `subscription_id` | — | — | On-demand / SSE |
 
 All tables use `DeletionPolicy: Retain`, `UpdateReplacePolicy: Retain`, and SSE. No table scans are used. Optional PITR and deletion protection are controlled by `EnableDataProtection` (default `false` for development; set `true` for production or shared stages).
+
+Practice-session items reuse the existing `recommendations` table to avoid new AWS resources (`template.yaml` is unchanged): partition key `recommendation_key = practice_session#<owner_sub>`, sort key `computed_at = <session_id>`, with **no `expires_at` attribute** so TTL does not delete durable sessions. Writes use conditional expressions (create `attribute_not_exists(computed_at)`, update version CAS) and reads are owner-scoped `GetItem`/`Query` only. See [`backend/docs/DATABASE.md`](backend/docs/DATABASE.md) for the item schema, and note the documented L-5 future scaling plan for embedded replan history and unpaginated lists.
 
 ---
 
@@ -335,7 +338,7 @@ VAYORA/
 │   │   ├── auth/                    # Cognito direct-auth client and context
 │   │   ├── components/              # UI primitives and error boundary
 │   │   ├── layouts/                 # App shell
-│   │   ├── pages/                   # Landing, dashboard, grounds, compare, air quality, windows, recommendations, notifications, login
+│   │   ├── pages/                   # Landing, dashboard, grounds, compare, air quality, windows, practice sessions, recommendations, notifications, login
 │   │   ├── routes/                  # Lazy-loaded React Router routes
 │   │   ├── test/                    # Vitest/Testing Library tests
 │   │   ├── types/                   # Shared API types
@@ -393,7 +396,7 @@ npm install
 npm run dev
 ```
 
-Set `VITE_API_BASE_URL` to the backend URL. Leave `VITE_COGNITO_USER_POOL_ID` and `VITE_COGNITO_APP_CLIENT_ID` empty for local auth-disabled development. Never put secrets in `VITE_*` variables — they are public build-time values.
+Set `VITE_API_BASE_URL` to the backend URL. Leave `VITE_COGNITO_USER_POOL_ID` and `VITE_COGNITO_APP_CLIENT_ID` empty for local auth-disabled development: in development builds without Cognito configuration, owner-scoped API calls reach the local backend without an `Authorization` header and the backend uses its local owner fallback. Production builds always require a token and fail closed if Cognito configuration is missing; the backend remains the enforcement point and still fails closed in deployed environments. Never put secrets in `VITE_*` variables — they are public build-time values.
 
 ---
 
@@ -461,8 +464,15 @@ Every response uses:
 | GET | `/recommendations?city=Bengaluru` | Public | City ranking with best windows |
 | POST | `/notifications/subscribe` | Authenticated | Save/update owned notification preference |
 | DELETE | `/notifications/subscribe/{ground_id}` | Authenticated owner / admin | Unsubscribe owned preference |
+| GET | `/practice-sessions/recommendations?ground_id=&duration_hours=` | Public | Duration-aware practice-window recommendations (no private session data) |
+| POST | `/practice-sessions` | Owner (local fallback when auth disabled) | Create an owned practice session with evaluation and recommendations |
+| GET | `/practice-sessions` | Owner | List owned practice sessions and history |
+| GET | `/practice-sessions/{session_id}` | Owner | Get one owned session (`404` for unknown/other-owner ids) |
+| POST | `/practice-sessions/{session_id}/replan` | Owner | Evaluate replanning alternatives without modifying the session |
+| POST | `/practice-sessions/{session_id}/replan/confirm` | Owner | Confirm a replacement using `expected_version` |
+| GET | `/practice-sessions/{session_id}/replan-history` | Owner | Original/current plan and immutable replan decisions |
 
-Full request/response schemas and validation rules are in [`backend/docs/API.md`](backend/docs/API.md) and `backend/docs/samples/`.
+Full request/response schemas, validation rules, alignment rules and session error codes are in [`backend/docs/API.md`](backend/docs/API.md) and `backend/docs/samples/`. Planned starts must align with the stored hourly forecast grid when forecast data exists (`400 PLANNED_START_NOT_ALIGNED`); the web UI restricts start times to `:00`/`:30` IST with inline help. Conflicting confirmations return `409 SESSION_VERSION_CONFLICT` and the UI clears the stale replan panel and refreshes sessions so the user re-evaluates fresh data.
 
 ### Scoring summary
 
@@ -498,7 +508,9 @@ Security controls:
 - **Access-token-only API auth:** ID tokens are rejected; `token_use`, `client_id`, issuer, expiry, `kid`, RS256 algorithm and claim types are validated.
 - **Fail-closed deployed config:** `DEPLOYMENT_TARGET=aws` requires Cognito and explicit wildcard-free CORS origins.
 - **Admin authorization:** admin status comes only from the verified `cognito:groups` claim; `POST /grounds` requires the `admin` group.
-- **Ownership:** notification preferences store `owner_sub` from the verified Cognito `sub`; responses do not expose `owner_sub`. Legacy ownerless records fail closed for self-service updates/unsubscribes.
+- **Ownership:** notification preferences and practice sessions store `owner_sub` from the verified Cognito `sub`; responses do not expose `owner_sub`. Session reads/writes are owner-partition scoped (cross-owner ids return `404`) and create/confirm request bodies reject `owner_sub` injection. Legacy ownerless notification records fail closed for self-service updates/unsubscribes.
+- **Practice-session concurrency:** replan confirmation requires `expected_version`; stale/duplicate confirmations return `409 SESSION_VERSION_CONFLICT` and cannot mutate twice. Evaluation never mutates the stored session and always requires explicit confirmation.
+- **Local auth-disabled frontend behavior:** owner-scoped frontend API helpers omit the token requirement only when Cognito is unconfigured in a development build. Auth-configured and production builds require a token client-side, while the backend enforces authentication/fail-closed behavior in deployed environments.
 - **Least privilege:** API Lambda cannot publish SNS; ingestion Lambda publishes only to `AlertsTopic`; DynamoDB actions and tables/indexes are scoped; CPCB secret/KMS/SSM permissions are conditional on `CpcbEnabled`.
 - **Browser security:** tokens are memory-only (not localStorage/sessionStorage); frontend `VITE_*` values are public identifiers, never secrets; CORS allows only exact origins, limited methods and headers (including `Authorization` for Bearer auth), with credentials disabled.
 - **Recipient confirmation:** notification recipient email is confirmed through SNS before delivery. See the Phase 5.3 report for the recipient-verification recommendation.
@@ -517,19 +529,17 @@ Security controls:
 
 ## Testing and validation
 
-Latest verified local results (Phase 5.3):
+Latest verified local results (Phase 6.2 remediation, 2026-12-17):
 
 | Check | Result |
 | --- | --- |
-| `python -m compileall -q app scripts tests` | Pass |
-| `python -m pytest -q` | **317 passed**, 1 third-party Dash deprecation warning |
-| `npm run test:run` (frontend) | **10 test files, 55 tests passed** |
-| `npm run build` (frontend) | Pass |
-| `npm run lint` (frontend) | 0 warnings, 0 errors |
-| `sam validate --lint --region ap-south-1` | Valid SAM template |
-| `sam build` | Build succeeded |
+| `python -m pytest -q tests/test_practice_sessions.py tests/test_practice_sessions_dynamodb.py` (from `backend/`) | **23 passed**, 1 pre-existing Starlette/httpx deprecation warning |
+| `python -m pytest -q --ignore=tests/test_dynamodb_history_filter_pagination.py` (from `backend/`) | **358 passed**, 1 pre-existing deprecation warning |
+| `npm run test:run` (frontend) | **76 passed (12 files)** |
+| `npm run lint` (frontend) | Passed (oxlint, no errors) |
+| `npm run build` (frontend) | Passed (`tsc -b && vite build`, 2862 modules transformed) |
 
-No live AWS resources were created or modified during these checks. Local build and test success does not substitute for live AWS verification.
+The pre-existing untracked `backend/tests/test_dynamodb_history_filter_pagination.py` still has an `IndentationError` collection failure (not modified by Phase 6.2); full backend verification uses `--ignore` for that file. No live AWS resources were created or modified during these checks. Local build and test success does not substitute for live AWS verification; earlier SAM validation/build results remain historical and were not re-run for this remediation.
 
 ---
 
@@ -555,8 +565,11 @@ Deployment and rollback steps are in the Phase 5.3 report. Do not deploy without
 
 | Document | Description |
 | --- | --- |
-| [`backend/docs/API.md`](backend/docs/API.md) | Endpoint reference, schemas and error codes |
-| [`backend/docs/DATABASE.md`](backend/docs/DATABASE.md) | DynamoDB tables, keys, indexes, TTL and access patterns |
+| [`backend/docs/API.md`](backend/docs/API.md) | Endpoint reference, schemas, auth/local-mode behavior, session rules and error codes |
+| [`backend/docs/DATABASE.md`](backend/docs/DATABASE.md) | DynamoDB tables, keys, indexes, TTL, practice-session table reuse and access patterns |
+| [`backend/docs/PHASE_6_2_IMPLEMENTATION_REPORT.md`](backend/docs/PHASE_6_2_IMPLEMENTATION_REPORT.md) | Phase 6.2 practice-session implementation report (including remediation addendum and L-5 follow-up) |
+| [`backend/docs/PHASE_6_2_CODE_REVIEW.md`](backend/docs/PHASE_6_2_CODE_REVIEW.md) | Independent Phase 6.2 review findings (M-1/M-2, L-1–L-5) |
+| [`backend/docs/PHASE_6_2_REMEDIATION_REPORT.md`](backend/docs/PHASE_6_2_REMEDIATION_REPORT.md) | Phase 6.2 remediation report with root causes, tests, exact results, security and readiness |
 | [`backend/docs/PHASE_5_3_PRODUCTION_READINESS_REPORT.md`](backend/docs/PHASE_5_3_PRODUCTION_READINESS_REPORT.md) | Phase 5.3 production-readiness audit, infrastructure changes, deployment/rollback runbook and test results |
 | [`backend/docs/PHASE_5_2_SECURITY_AUTHENTICATION_AUDIT.md`](backend/docs/PHASE_5_2_SECURITY_AUTHENTICATION_AUDIT.md) | Phase 5.2 security and authentication audit |
 | [`backend/docs/PHASE_5_1_4_SNS_LIFECYCLE_REPORT.md`](backend/docs/PHASE_5_1_4_SNS_LIFECYCLE_REPORT.md) | Phase 5.1.4 SNS lifecycle report |

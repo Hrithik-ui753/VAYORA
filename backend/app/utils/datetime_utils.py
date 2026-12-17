@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -71,6 +73,31 @@ def to_iso(value: datetime) -> str:
 def floor_hour(value: datetime) -> datetime:
     utc_value = ensure_utc(value)
     return utc_value.replace(minute=0, second=0, microsecond=0)
+
+
+def aligned_horizon_start(reference: datetime, slot_times: Iterable[datetime]) -> datetime:
+    """Return the latest hourly slot boundary at or before ``reference``.
+
+    Forecast slots can sit on the UTC hour (:00) or at :30 UTC for Asia/Kolkata
+    local-hour timestamps. Align the horizon to the minute offset most common in
+    the stored slots so ranking, air-quality and practice-window views share the
+    same slot boundaries. With no slot times, fall back to the UTC floor hour.
+    """
+    ref = ensure_utc(reference)
+    offsets = Counter((ensure_utc(item).minute, ensure_utc(item).second) for item in slot_times)
+    minute, second = offsets.most_common(1)[0][0] if offsets else (0, 0)
+    candidate = floor_hour(ref).replace(second=second) + timedelta(minutes=minute)
+    if candidate > ref:
+        candidate -= timedelta(hours=1)
+    return candidate
+
+
+def aligned_horizon_bounds(
+    reference: datetime, slot_times: Iterable[datetime], horizon_hours: int
+) -> tuple[datetime, datetime]:
+    """Return an aligned, half-open UTC horizon ``[start, end)`` in hours."""
+    start = aligned_horizon_start(reference, slot_times)
+    return start, start + timedelta(hours=horizon_hours)
 
 
 def epoch_seconds(value: datetime) -> int:

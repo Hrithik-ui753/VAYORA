@@ -7,9 +7,14 @@ from fastapi import APIRouter, Depends, Path, Query, Request, status
 from app.api.auth import require_admin_user, require_authenticated_user
 from app.errors import AppError, BadRequestError
 from app.models.ground import GROUND_ID_PATTERN, GroundCreate
+from app.models.practice_session import (
+    SESSION_ID_PATTERN,
+    PracticeReplanConfirmRequest,
+    PracticeSessionCreate,
+)
 from app.models.recommendation import NotificationSubscriptionRequest
 from app.services.notification_service import LOCAL_OWNER_SUB
-from app.utils.datetime_utils import to_iso, utc_now
+from app.utils.datetime_utils import parse_iso, to_iso, utc_now
 from app.utils.response import success_response
 
 router = APIRouter()
@@ -32,6 +37,24 @@ def _parse_ground_ids(raw: str) -> list[str]:
         if cleaned and cleaned not in ids:
             ids.append(cleaned)
     return ids
+
+
+def _require_session_owner(request: Request) -> str:
+    """Resolve session ownership from verified identity only; fail closed if auth is unavailable."""
+    container = _container(request)
+    settings = container.settings
+    if settings.auth_enabled:
+        user = require_authenticated_user(request)
+        if user is None:
+            raise AppError("Authentication is required.", status_code=401, code="UNAUTHENTICATED")
+        return user.sub
+    if settings.deployed:
+        raise AppError(
+            "Authentication is not configured for this deployment.",
+            status_code=503,
+            code="AUTH_NOT_CONFIGURED",
+        )
+    return LOCAL_OWNER_SUB
 
 
 @router.get("/health", tags=["system"], summary="Service health and runtime mode")
@@ -64,6 +87,7 @@ def health(request: Request):
                 "practice_windows": True,
                 "notifications": True,
                 "notifications_transport": "mock_log" if settings.mock_mode else "sns",
+                "practice_sessions": True,
             },
             "time_utc": to_iso(utc_now()),
             "disclaimer": (
@@ -154,6 +178,56 @@ def get_ground(request: Request, ground_id: str = Path(..., pattern=GROUND_ID_PA
     container = _container(request)
     ground = container.ground_service.get_ground(ground_id)
     return success_response(request, ground.model_dump(mode="json"))
+
+
+def _parse_history_timestamp(value: str | None, name: str):
+    if value is None:
+        return None
+    try:
+        return parse_iso(value)
+    except (TypeError, ValueError) as exc:
+        raise BadRequestError(
+            f"{name} must be an ISO-8601 timestamp with a timezone offset.",
+            details={"parameter": name, "value": value},
+            code="INVALID_TIMESTAMP",
+        ) from exc
+
+
+@router.get(
+    "/air-quality/{ground_id}/history",
+    tags=["air-quality"],
+    summary="Historical observed AQI and dated forecast snapshots for a ground",
+)
+def get_air_quality_history(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    start: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Inclusive start timestamp (ISO-8601 with timezone offset)",
+    ),
+    end: str | None = Query(
+        default=None,
+        max_length=64,
+        description="Exclusive end timestamp (ISO-8601 with timezone offset)",
+    ),
+    limit: int = Query(default=50, ge=1, le=200, description="Maximum records per section"),
+    cursor: str | None = Query(default=None, max_length=1024, description="Opaque pagination cursor"),
+):
+    container = _container(request)
+    start_dt = _parse_history_timestamp(start, "start")
+    end_dt = _parse_history_timestamp(end, "end")
+    if start_dt is not None and end_dt is not None and start_dt >= end_dt:
+        raise BadRequestError(
+            "start must be before end.",
+            details={"start": to_iso(start_dt), "end": to_iso(end_dt)},
+            code="INVALID_TIME_RANGE",
+        )
+    ground = container.ground_service.get_ground(ground_id)
+    data = container.intelligence_service.get_air_quality_history(
+        ground, start=start_dt, end=end_dt, limit=limit, cursor=cursor
+    )
+    return success_response(request, data)
 
 
 @router.get("/air-quality/{ground_id}", tags=["air-quality"], summary="Observed AQI and hourly forecast for a ground")
@@ -312,3 +386,125 @@ def unsubscribe_notifications(
         _subscription_response(subscription, can_unsubscribe=can_unsubscribe),
         message="Notification preference is inactive and will not receive further alerts.",
     )
+
+
+# Static /practice-sessions/recommendations must be registered before /practice-sessions/{session_id}.
+@router.get(
+    "/practice-sessions/recommendations",
+    tags=["practice-sessions"],
+    summary="Recommend practice windows for a ground and requested duration",
+)
+def get_practice_session_recommendations(
+    request: Request,
+    ground_id: str = Query(
+        ...,
+        min_length=2,
+        max_length=64,
+        pattern=GROUND_ID_PATTERN.pattern,
+        description="Registered ground id",
+    ),
+    duration_hours: int = Query(default=3, ge=1, le=6, description="Practice duration in whole hours"),
+):
+    container = _container(request)
+    result = container.practice_session_service.get_recommendations(
+        ground_id, duration_hours=duration_hours
+    )
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.post(
+    "/practice-sessions",
+    tags=["practice-sessions"],
+    summary="Plan a practice session",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_practice_session(request: Request, payload: PracticeSessionCreate):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    result = container.practice_session_service.create_session(payload, owner_sub=owner_sub)
+    return success_response(
+        request,
+        result.model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+        message=(
+            "Practice session planned. Recommendations use modelled forecast data and are relative "
+            "planning indicators, not medical safety claims."
+        ),
+    )
+
+
+@router.get(
+    "/practice-sessions",
+    tags=["practice-sessions"],
+    summary="List the authenticated user's planned practice sessions and replanning history",
+)
+def list_practice_sessions(request: Request):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    result = container.practice_session_service.list_sessions(owner_sub=owner_sub)
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.get(
+    "/practice-sessions/{session_id}",
+    tags=["practice-sessions"],
+    summary="Get one owned practice session with replanning history",
+)
+def get_practice_session(
+    request: Request,
+    session_id: str = Path(..., pattern=SESSION_ID_PATTERN.pattern),
+):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    session = container.practice_session_service.get_session(owner_sub, session_id)
+    return success_response(request, session.model_dump(mode="json"))
+
+
+@router.post(
+    "/practice-sessions/{session_id}/replan",
+    tags=["practice-sessions"],
+    summary="Evaluate the original session and alternative windows without changing it",
+)
+def evaluate_practice_session_replan(
+    request: Request,
+    session_id: str = Path(..., pattern=SESSION_ID_PATTERN.pattern),
+):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    result = container.practice_session_service.evaluate_replan(owner_sub, session_id)
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.post(
+    "/practice-sessions/{session_id}/replan/confirm",
+    tags=["practice-sessions"],
+    summary="Confirm and apply a selected alternative to a practice session",
+)
+def confirm_practice_session_replan(
+    request: Request,
+    payload: PracticeReplanConfirmRequest,
+    session_id: str = Path(..., pattern=SESSION_ID_PATTERN.pattern),
+):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    result = container.practice_session_service.confirm_replan(owner_sub, session_id, payload)
+    return success_response(
+        request,
+        result.model_dump(mode="json"),
+        message="Practice session replanned. The previous plan is preserved in the replanning history.",
+    )
+
+
+@router.get(
+    "/practice-sessions/{session_id}/replan-history",
+    tags=["practice-sessions"],
+    summary="Get the original plan and replanning history for an owned practice session",
+)
+def get_practice_session_replan_history(
+    request: Request,
+    session_id: str = Path(..., pattern=SESSION_ID_PATTERN.pattern),
+):
+    owner_sub = _require_session_owner(request)
+    container = _container(request)
+    result = container.practice_session_service.get_replan_history(owner_sub, session_id)
+    return success_response(request, result.model_dump(mode="json"))

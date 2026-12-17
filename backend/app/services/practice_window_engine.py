@@ -7,7 +7,7 @@ Scores are relative and explainable. This engine never claims medical safety.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -31,28 +31,12 @@ from app.services.scoring import (
 from app.utils.datetime_utils import (
     INDIA_TZ,
     age_minutes,
+    aligned_horizon_start,
     ensure_utc,
-    floor_hour,
     format_local,
     to_iso,
     utc_now,
 )
-
-
-def _aligned_window_start(current: datetime, series: ForecastSeries) -> datetime:
-    """Return the latest hourly slot boundary at or before ``current``.
-
-    Open-Meteo returns Asia/Kolkata local hour stamps, which land at :30 UTC.
-    Some stored series (for example synthetic test data) sit on the UTC hour.
-    Align the horizon to the minute offset of the stored slots so both work.
-    """
-    reference = ensure_utc(current)
-    offsets = Counter((slot.forecast_at.minute, slot.forecast_at.second) for slot in series.usable_slots())
-    minute, second = offsets.most_common(1)[0][0] if offsets else (0, 0)
-    candidate = floor_hour(reference).replace(second=second) + timedelta(minutes=minute)
-    if candidate > reference:
-        candidate -= timedelta(hours=1)
-    return candidate
 
 
 @dataclass
@@ -97,11 +81,15 @@ class PracticeWindowEngine:
         window_hours: int | None = None,
         limit: int | None = None,
         now: datetime | None = None,
+        min_start_exclusive: datetime | None = None,
+        exclude_starts: Iterable[datetime] | None = None,
     ) -> PracticeWindowsResult:
         current = now or self.now_fn()
         horizon = self.settings.default_practice_horizon_hours if horizon_hours is None else horizon_hours
         window_length = self.settings.default_window_hours if window_hours is None else window_hours
         top_n = self.settings.default_window_limit if limit is None else limit
+        min_start = ensure_utc(min_start_exclusive) if min_start_exclusive is not None else None
+        excluded_starts = {ensure_utc(value) for value in exclude_starts} if exclude_starts else set()
 
         if horizon < 1 or horizon > self.settings.max_practice_horizon_hours:
             raise ValueError(f"horizon_hours must be between 1 and {self.settings.max_practice_horizon_hours}.")
@@ -133,7 +121,7 @@ class PracticeWindowEngine:
         if stale and stale_note:
             base_limitations.insert(0, stale_note + " Windows are still evaluated, but confidence is reduced.")
 
-        start = _aligned_window_start(current, series)
+        start = aligned_horizon_start(current, [slot.forecast_at for slot in series.usable_slots()])
         end = start + timedelta(hours=horizon)
         expected_times = [start + timedelta(hours=index) for index in range(horizon)]
         usable_by_time = {
@@ -238,6 +226,14 @@ class PracticeWindowEngine:
         candidates: list[_WindowCandidate] = []
         for offset in range(0, horizon - window_length + 1):
             window_times = [start + timedelta(hours=offset + step) for step in range(window_length)]
+            # Eligibility filtering happens before ranking/non-overlap/top-N selection
+            # so excluded (past or original-plan) candidates cannot crowd out future
+            # alternatives or distort rank numbering and explanation counts.
+            candidate_start = window_times[0]
+            if min_start is not None and candidate_start <= min_start:
+                continue
+            if candidate_start in excluded_starts:
+                continue
             if not all(timestamp in evaluations for timestamp in window_times):
                 continue
             window_evals = [evaluations[timestamp] for timestamp in window_times]

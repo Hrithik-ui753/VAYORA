@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from app.config import Settings
-from app.errors import NotFoundError
+from app.errors import BadRequestError, NotFoundError
 from app.models.air_quality import POLLUTANT_UNITS, ValidationStatus
 from app.models.ground import Ground, normalize_city
 from app.models.recommendation import (
@@ -17,15 +17,16 @@ from app.models.recommendation import (
     GroundScore,
     PracticeWindowsResult,
 )
-from app.repositories.base import Repository
+from app.repositories.base import HistoryPage, Repository
+from app.repositories.history import decode_cursor, encode_cursor, normalize_time_range
 from app.services.data_validator import DataValidator, apply_staleness
 from app.services.notification_service import planning_status_for
 from app.services.practice_window_engine import PracticeWindowEngine
 from app.services.ranking_engine import RankingEngine
 from app.utils.datetime_utils import (
     age_minutes,
+    aligned_horizon_bounds,
     epoch_seconds,
-    floor_hour,
     to_iso,
     utc_now,
 )
@@ -271,8 +272,8 @@ class IntelligenceService:
                 label="Forecast fetch",
             )
             is_stale = effective_status == ValidationStatus.STALE
-            start = floor_hour(current)
-            end = start + timedelta(hours=hours)
+            slot_times = [slot.forecast_at for slot in series.usable_slots()]
+            start, end = aligned_horizon_bounds(current, slot_times, hours)
             selected = [slot for slot in series.slots if start <= slot.forecast_at < end]
             warnings = [*series.warnings, *stale_notes]
             if series.is_mock:
@@ -305,5 +306,283 @@ class IntelligenceService:
             "ground": ground.model_dump(mode="json"),
             "observed": observed_section,
             "forecast": forecast_section,
+            "notes": notes,
+        }
+
+    # ------------------------------------------------------------------ air quality history
+    HISTORY_CURSOR_VERSION = 1
+
+    @staticmethod
+    def _decode_history_cursor(cursor: str | None) -> dict[str, Any]:
+        empty = {
+            "observations": None,
+            "snapshots": None,
+            "observations_done": False,
+            "snapshots_done": False,
+        }
+        if cursor is None:
+            return empty
+
+        def _invalid() -> BadRequestError:
+            return BadRequestError(
+                "The cursor is invalid.", details={"parameter": "cursor"}, code="INVALID_CURSOR"
+            )
+
+        try:
+            payload = decode_cursor(cursor)
+        except ValueError as exc:
+            raise _invalid() from exc
+        if (
+            payload.get("v") != IntelligenceService.HISTORY_CURSOR_VERSION
+            or "o" not in payload
+            or "f" not in payload
+            or not isinstance(payload.get("od"), bool)
+            or not isinstance(payload.get("fd"), bool)
+            or not (payload.get("o") is None or isinstance(payload.get("o"), str))
+            or not (payload.get("f") is None or isinstance(payload.get("f"), str))
+        ):
+            raise _invalid()
+        return {
+            "observations": payload.get("o"),
+            "snapshots": payload.get("f"),
+            "observations_done": payload["od"],
+            "snapshots_done": payload["fd"],
+        }
+
+    def _history_observation_item(self, record, current: datetime) -> dict[str, Any]:
+        effective_status, stale_notes = apply_staleness(
+            record.validation_status,
+            record.observed_at,
+            current,
+            self.settings.observed_stale_after_minutes,
+            label="Observed CPCB reading",
+        )
+        warnings = list(dict.fromkeys([*record.warnings, *stale_notes]))
+        if record.is_mock and not any("synthetic mock" in item.lower() for item in warnings):
+            warnings.insert(0, "Synthetic mock observation; not a real CPCB station reading.")
+        data = record.model_dump(mode="json")
+        data["kind"] = "observed"
+        data["scale"] = "Indian CPCB AQI (0-500 scale)"
+        data["units"] = {
+            "cpcb_aqi": "CPCB AQI (Indian CPCB scale, 0-500)",
+            "pollutant_subindices": "CPCB sub-index (0-500 scale)",
+        }
+        data["effective_status"] = effective_status.value
+        data["is_stale"] = effective_status == ValidationStatus.STALE
+        data["data_age_minutes"] = round(max(0.0, age_minutes(current, record.observed_at)), 2)
+        data["warnings"] = warnings
+        return data
+
+    def _history_snapshot_item(self, snapshot, current: datetime) -> dict[str, Any]:
+        base_status = snapshot.series_validation_status or snapshot.validation_status
+        effective_status, stale_notes = apply_staleness(
+            base_status,
+            snapshot.fetched_at,
+            current,
+            self.settings.forecast_stale_after_minutes,
+            label="Forecast fetch",
+        )
+        warnings = list(dict.fromkeys([*snapshot.warnings, *snapshot.series_warnings, *stale_notes]))
+        if snapshot.is_mock and not any("synthetic mock" in item.lower() for item in warnings):
+            warnings.insert(0, "Synthetic mock forecast; not live modelled forecast data.")
+        data = snapshot.model_dump(mode="json", exclude={"expires_at"})
+        data["kind"] = "forecast_snapshot"
+        data["scale"] = "modelled pollutant concentrations (µg/m³)"
+        data["units"] = dict(snapshot.hourly_units)
+        data["effective_status"] = effective_status.value
+        data["is_stale"] = effective_status == ValidationStatus.STALE
+        data["data_age_minutes"] = round(max(0.0, age_minutes(current, snapshot.fetched_at)), 2)
+        data["warnings"] = warnings
+        data["note"] = (
+            "Dated modelled forecast snapshot. Not an observed reading and not an actual outcome."
+        )
+        return data
+
+    @staticmethod
+    def _history_provenance(records: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "sources": sorted({str(item.get("source")) for item in records if item.get("source")}),
+            "source_types": sorted(
+                {str(item.get("source_type")) for item in records if item.get("source_type")}
+            ),
+            "contains_mock_data": any(bool(item.get("is_mock")) for item in records),
+            "validation_statuses": sorted(
+                {str(item.get("validation_status")) for item in records if item.get("validation_status")}
+            ),
+        }
+
+    @staticmethod
+    def _iso_range(values: list[str | None]) -> tuple[str | None, str | None]:
+        present = sorted(value for value in values if value)
+        return (present[0], present[-1]) if present else (None, None)
+
+    def get_air_quality_history(
+        self,
+        ground: Ground,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 50,
+        cursor: str | None = None,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        current = now or self.now_fn()
+        if limit < 1 or limit > 200:
+            raise BadRequestError(
+                "limit must be between 1 and 200.", details={"limit": limit}, code="INVALID_LIMIT"
+            )
+        try:
+            start_utc, end_utc = normalize_time_range(start, end)
+        except ValueError as exc:
+            raise BadRequestError(
+                "start and end must be timezone-aware timestamps and start must be before end.",
+                details={
+                    "start": to_iso(start) if start is not None else None,
+                    "end": to_iso(end) if end is not None else None,
+                },
+                code="INVALID_TIME_RANGE",
+            ) from exc
+        cursor_state = self._decode_history_cursor(cursor)
+
+        observations_page: HistoryPage = HistoryPage()
+        if not cursor_state["observations_done"]:
+            try:
+                observations_page = self.repository.list_observations(
+                    ground.ground_id,
+                    start=start_utc,
+                    end=end_utc,
+                    limit=limit,
+                    cursor=cursor_state["observations"],
+                )
+            except ValueError as exc:
+                raise BadRequestError(
+                    "The cursor is invalid.", details={"parameter": "cursor"}, code="INVALID_CURSOR"
+                ) from exc
+
+        snapshots_page: HistoryPage = HistoryPage()
+        if not cursor_state["snapshots_done"]:
+            try:
+                snapshots_page = self.repository.list_forecast_snapshots(
+                    ground.ground_id,
+                    start=start_utc,
+                    end=end_utc,
+                    limit=limit,
+                    cursor=cursor_state["snapshots"],
+                )
+            except ValueError as exc:
+                raise BadRequestError(
+                    "The cursor is invalid.", details={"parameter": "cursor"}, code="INVALID_CURSOR"
+                ) from exc
+
+        observation_records = [
+            self._history_observation_item(record, current) for record in observations_page.items
+        ]
+        forecast_records = [
+            self._history_snapshot_item(record, current) for record in snapshots_page.items
+        ]
+
+        observations_next = observations_page.next_cursor
+        snapshots_next = snapshots_page.next_cursor
+        next_cursor = None
+        if observations_next is not None or snapshots_next is not None:
+            next_cursor = encode_cursor(
+                {
+                    "v": self.HISTORY_CURSOR_VERSION,
+                    "o": observations_next,
+                    "f": snapshots_next,
+                    "od": observations_next is None,
+                    "fd": snapshots_next is None,
+                }
+            )
+
+        observation_provenance = self._history_provenance(observation_records)
+        snapshot_provenance = {
+            **self._history_provenance(forecast_records),
+            "forecast_run_times": sorted(
+                {str(item["forecast_run_at"]) for item in forecast_records}
+            ),
+        }
+
+        notes = [
+            "Historical observations use the Indian CPCB AQI scale and are never mixed with forecast pollutant concentrations.",
+            "Forecast snapshots are dated modelled forecast runs. They are not observed readings and must not be read as actual outcomes.",
+            "Missing pollutant values stay null and are never replaced with zero.",
+            "Staleness is evaluated against the request time; historical records are expected to exceed current-data freshness limits.",
+        ]
+        if self.settings.mock_mode:
+            notes.insert(
+                0,
+                "Mock mode is on. Some or all data may be synthetic; check each section's is_mock flag.",
+            )
+
+        obs_dates = [item.get("observed_at") for item in observation_records]
+        obs_oldest, obs_latest = self._iso_range(obs_dates)
+        snap_target_dates = [item.get("forecast_at") for item in forecast_records]
+        snap_oldest, snap_latest = self._iso_range(snap_target_dates)
+        snap_fetch_dates = [item.get("fetched_at") for item in forecast_records]
+        _, snap_latest_fetch = self._iso_range(snap_fetch_dates)
+        snap_run_dates = [item.get("forecast_run_at") for item in forecast_records]
+        _, snap_latest_run = self._iso_range(snap_run_dates)
+
+        return {
+            "ground": ground.model_dump(mode="json"),
+            "query": {
+                "start": to_iso(start_utc) if start_utc is not None else None,
+                "end": to_iso(end_utc) if end_utc is not None else None,
+                "limit": limit,
+                "start_inclusive": True,
+                "end_exclusive": True,
+            },
+            "observations": {
+                "kind": "observed",
+                "scale": "Indian CPCB AQI (0-500 scale)",
+                "count": len(observation_records),
+                "records": observation_records,
+                "note": (
+                    "Observed CPCB/OGD AQI uses the Indian CPCB AQI scale (0-500). "
+                    "It is never mixed with forecast pollutant concentrations."
+                ),
+            },
+            "forecast_snapshots": {
+                "kind": "forecast_snapshot",
+                "scale": "modelled pollutant concentrations (µg/m³)",
+                "count": len(forecast_records),
+                "records": forecast_records,
+                "note": (
+                    "Forecast snapshots are dated modelled forecast runs. "
+                    "They are not observed readings and must not be interpreted as actual outcomes."
+                ),
+            },
+            "pagination": {
+                "limit": limit,
+                "has_more": next_cursor is not None,
+                "next_cursor": next_cursor,
+            },
+            "provenance": {
+                "observations": observation_provenance,
+                "forecast_snapshots": snapshot_provenance,
+                "notes": [
+                    "Observed CPCB AQI and modelled forecast pollutant concentrations are kept separate.",
+                    "Forecast snapshots record what was forecast at a run time; they are not actual outcomes.",
+                ],
+            },
+            "freshness": {
+                "generated_at": to_iso(current),
+                "scope": "returned_page",
+                "observation_stale_after_minutes": self.settings.observed_stale_after_minutes,
+                "forecast_stale_after_minutes": self.settings.forecast_stale_after_minutes,
+                "observations": {
+                    "stale_count": sum(1 for item in observation_records if item["is_stale"]),
+                    "oldest_observed_at": obs_oldest,
+                    "latest_observed_at": obs_latest,
+                },
+                "forecast_snapshots": {
+                    "stale_count": sum(1 for item in forecast_records if item["is_stale"]),
+                    "oldest_forecast_at": snap_oldest,
+                    "latest_forecast_at": snap_latest,
+                    "latest_fetched_at": snap_latest_fetch,
+                    "latest_forecast_run_at": snap_latest_run,
+                },
+            },
             "notes": notes,
         }

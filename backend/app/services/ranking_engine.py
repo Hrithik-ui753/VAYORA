@@ -8,7 +8,7 @@ concentrations stay on their own scales and are never mixed.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Mapping
 
 from app.config import Settings
@@ -29,7 +29,7 @@ from app.services.scoring import (
     proximity_score,
     score_slot,
 )
-from app.utils.datetime_utils import age_minutes, floor_hour, utc_now
+from app.utils.datetime_utils import age_minutes, aligned_horizon_bounds, utc_now
 
 
 def _round(value: float | None, digits: int = 2) -> float | None:
@@ -125,8 +125,8 @@ class RankingEngine:
         confidence_sources: list[str] = []
         raw_weights = self.settings.weights
 
-        start = floor_hour(now)
-        end = start + timedelta(hours=horizon_hours)
+        slot_times = [slot.forecast_at for slot in forecast.usable_slots()] if forecast is not None else []
+        start, end = aligned_horizon_bounds(now, slot_times, horizon_hours)
 
         # ---------------------------------------------------------- forecast
         forecast_used = False

@@ -151,7 +151,12 @@ class IngestionService:
         try:
             series = self.forecast_provider.fetch_forecast(ground)
             expires_at = epoch_seconds(now) + self.settings.forecast_ttl_hours * 3600
-            stored_count = self.repository.put_forecast_series(series, expires_at=expires_at)
+            snapshot_expires_at = (
+                epoch_seconds(now) + self.settings.forecast_snapshot_retention_days * 86400
+            )
+            stored_count = self.repository.put_forecast_series(
+                series, expires_at=expires_at, snapshot_expires_at=snapshot_expires_at
+            )
             result["forecast"] = {
                 "status": "stored",
                 "source": series.source,

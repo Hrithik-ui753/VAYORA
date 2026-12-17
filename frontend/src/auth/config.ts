@@ -17,3 +17,10 @@ export function getCognitoConfig(): CognitoConfig | null {
 export function isAuthConfigured(): boolean {
   return getCognitoConfig() !== null;
 }
+
+// Local development without Cognito may rely on the backend's local owner
+// fallback. Production builds always require a token and fail closed if Cognito
+// configuration is missing; the backend remains the enforcement point.
+export function isAuthRequired(): boolean {
+  return isAuthConfigured() || Boolean(import.meta.env.PROD);
+}

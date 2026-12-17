@@ -3,12 +3,25 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Generic, TypeVar
 
-from app.models.air_quality import ForecastSeries, ObservedAQIRecord
+from app.models.air_quality import ForecastSeries, ForecastSnapshotRecord, ObservedAQIRecord
 from app.models.ground import Ground
+from app.models.practice_session import PracticeSession
 from app.models.recommendation import NotificationSubscription
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class HistoryPage(Generic[T]):
+    """One chronologically ordered page of history records."""
+
+    items: list[T] = field(default_factory=list)
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 class Repository(ABC):
@@ -24,10 +37,32 @@ class Repository(ABC):
 
     # Forecasts
     @abstractmethod
-    def put_forecast_series(self, series: ForecastSeries, *, expires_at: int | None = None) -> int: ...
+    def put_forecast_series(
+        self,
+        series: ForecastSeries,
+        *,
+        expires_at: int | None = None,
+        snapshot_expires_at: int | None = None,
+    ) -> int:
+        """Store current forecast slots and keep dated forecast-run snapshots."""
+        ...
 
     @abstractmethod
     def get_forecast_series(self, ground_id: str) -> ForecastSeries | None: ...
+
+    @abstractmethod
+    def list_forecast_snapshots(
+        self,
+        ground_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        forecast_run_at: datetime | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+    ) -> HistoryPage[ForecastSnapshotRecord]:
+        """Return forecast snapshots ordered by target time, then run time (ascending)."""
+        ...
 
     # Observed AQI
     @abstractmethod
@@ -35,6 +70,19 @@ class Repository(ABC):
 
     @abstractmethod
     def get_latest_observed(self, ground_id: str) -> ObservedAQIRecord | None: ...
+
+    @abstractmethod
+    def list_observations(
+        self,
+        ground_id: str,
+        *,
+        start: datetime | None = None,
+        end: datetime | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
+    ) -> HistoryPage[ObservedAQIRecord]:
+        """Return observed AQI records in chronological ascending order."""
+        ...
 
     # Recommendations cache
     @abstractmethod
@@ -77,3 +125,22 @@ class Repository(ABC):
 
     @abstractmethod
     def list_subscriptions(self, ground_id: str, *, active_only: bool = True) -> list[NotificationSubscription]: ...
+
+    # Practice sessions (owner-scoped; never queried across owners)
+    @abstractmethod
+    def create_practice_session(self, session: PracticeSession) -> bool:
+        """Create only if the owner's session does not exist. Returns False on a duplicate."""
+        ...
+
+    @abstractmethod
+    def get_practice_session(self, owner_sub: str, session_id: str) -> PracticeSession | None: ...
+
+    @abstractmethod
+    def list_practice_sessions(self, owner_sub: str) -> list[PracticeSession]:
+        """Return only the verified owner's sessions, newest first."""
+        ...
+
+    @abstractmethod
+    def update_practice_session(self, session: PracticeSession, *, expected_version: int) -> bool:
+        """Replace only if the stored version equals expected_version. Increments version on success."""
+        ...

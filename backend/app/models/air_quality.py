@@ -198,6 +198,80 @@ def forecast_series_from_records(
     )
 
 
+class ForecastSnapshotRecord(BaseModel):
+    """Dated forecast-run snapshot item. One record per forecast hour and run.
+
+    Missing pollutant values stay None. Snapshots are modelled forecasts, not
+    observed readings and not actual outcomes.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    ground_id: str
+    forecast_at: datetime
+    forecast_run_at: datetime
+    fetched_at: datetime
+    pm2_5: float | None = None
+    pm10: float | None = None
+    ozone: float | None = None
+    nitrogen_dioxide: float | None = None
+    validation_status: ValidationStatus = ValidationStatus.VALID
+    warnings: list[str] = Field(default_factory=list)
+    source: str
+    source_type: Literal["modelled_forecast", "synthetic_forecast"]
+    is_mock: bool = False
+    timezone: str = "Asia/Kolkata"
+    latitude: float
+    longitude: float
+    hourly_units: dict[str, str] = Field(default_factory=dict)
+    model_metadata: dict[str, Any] = Field(default_factory=dict)
+    series_warnings: list[str] = Field(default_factory=list)
+    series_validation_status: ValidationStatus | None = None
+    expires_at: int | None = None
+
+    @field_validator("forecast_at", "forecast_run_at", "fetched_at")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+
+def forecast_snapshot_records(
+    series: ForecastSeries,
+    *,
+    forecast_run_at: datetime | None = None,
+    expires_at: int | None = None,
+) -> list[ForecastSnapshotRecord]:
+    run_at = ensure_utc(forecast_run_at) if forecast_run_at is not None else ensure_utc(series.fetched_at)
+    records: list[ForecastSnapshotRecord] = []
+    for slot in series.slots:
+        records.append(
+            ForecastSnapshotRecord(
+                ground_id=series.ground_id,
+                forecast_at=slot.forecast_at,
+                forecast_run_at=run_at,
+                fetched_at=series.fetched_at,
+                pm2_5=slot.pm2_5,
+                pm10=slot.pm10,
+                ozone=slot.ozone,
+                nitrogen_dioxide=slot.nitrogen_dioxide,
+                validation_status=slot.validation_status,
+                warnings=list(slot.warnings),
+                source=series.source,
+                source_type=series.source_type,
+                is_mock=series.is_mock,
+                timezone=series.timezone,
+                latitude=series.latitude,
+                longitude=series.longitude,
+                hourly_units=dict(series.hourly_units),
+                model_metadata=dict(series.model_metadata),
+                series_warnings=list(series.warnings),
+                series_validation_status=series.validation_status,
+                expires_at=expires_at,
+            )
+        )
+    return records
+
+
 class ObservedAQIRecord(BaseModel):
     """Observed monitoring-station reading on the Indian CPCB AQI scale.
 

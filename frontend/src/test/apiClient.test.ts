@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest, setTokenGetter } from "../api/client";
-import { createGround } from "../api";
+import {
+  createGround,
+  createPracticeSession,
+  fetchPracticeSessions,
+} from "../api";
 
 function mockResponse(status: number, body: unknown, ok = status >= 200 && status < 300) {
   return {
@@ -12,11 +16,14 @@ function mockResponse(status: number, body: unknown, ok = status >= 200 && statu
 
 describe("apiRequest", () => {
   beforeEach(() => {
+    vi.stubEnv("VITE_COGNITO_USER_POOL_ID", "test-pool");
+    vi.stubEnv("VITE_COGNITO_APP_CLIENT_ID", "test-client");
     setTokenGetter(() => "secret-token");
     vi.restoreAllMocks();
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -55,7 +62,7 @@ describe("apiRequest", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("does not call protected API helper without a token", async () => {
+  it("does not call protected API helper without a token when auth is configured", async () => {
     setTokenGetter(() => null);
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -63,7 +70,56 @@ describe("apiRequest", () => {
       status: 401,
       code: "UNAUTHENTICATED",
     });
+    await expect(fetchPracticeSessions()).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHENTICATED",
+    });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("allows practice session API calls without a token when local auth is disabled", async () => {
+    vi.stubEnv("VITE_COGNITO_USER_POOL_ID", "");
+    vi.stubEnv("VITE_COGNITO_APP_CLIENT_ID", "");
+    setTokenGetter(() => null);
+    const meta = { request_id: "r", data_mode: "mock", generated_at: "now" };
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith("/practice-sessions")) {
+        return Promise.resolve(mockResponse(200, { data: { count: 0, sessions: [] }, meta }));
+      }
+      return Promise.resolve(mockResponse(201, { data: { session: { session_id: "ps_1" } }, meta }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const listed = await fetchPracticeSessions();
+    expect(listed.data.count).toBe(0);
+    await createPracticeSession({
+      ground_id: "g1",
+      planned_start: "2026-01-02T06:00:00+05:30",
+      duration_hours: 2,
+      practice_type: "batting",
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers.Authorization).toBeUndefined();
+    }
+  });
+
+  it("attaches bearer token for practice session API calls when signed in", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      mockResponse(200, {
+        data: { count: 0, sessions: [] },
+        meta: { request_id: "r", data_mode: "mock", generated_at: "now" },
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchPracticeSessions();
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/practice-sessions"),
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer secret-token" }),
+      })
+    );
   });
 
   it("throws 401 envelope", async () => {

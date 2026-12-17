@@ -5,6 +5,7 @@ import {
   BarChart3,
   Bell,
   Building2,
+  CalendarClock,
   ChevronLeft,
   ChevronRight,
   Cloud,
@@ -22,6 +23,7 @@ const navItems = [
   { to: "/air-quality", label: "Air quality", icon: Cloud },
   { to: "/practice-windows", label: "Practice windows", icon: Activity },
   { to: "/recommendations", label: "Recommendations", icon: Gauge },
+  { to: "/practice-sessions", label: "Practice sessions", icon: CalendarClock },
   { to: "/notifications", label: "Notifications", icon: Bell },
 ];
 

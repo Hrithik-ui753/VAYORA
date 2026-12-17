@@ -53,6 +53,21 @@ Error:
 All ground times are returned in UTC (ISO-8601 with `Z`). The API applies the
 `Asia/Kolkata` timezone when it parses provider data.
 
+## Authentication
+
+- **Auth-enabled deployment:** when Cognito is configured (always required in
+  deployed stages), protected endpoints require `Authorization: Bearer <access_token>`.
+  Missing/invalid tokens return `401 UNAUTHENTICATED`; an unavailable auth provider
+  returns `503 AUTH_PROVIDER_UNAVAILABLE`; a deployed app without auth configuration
+  fails closed with `503 AUTH_NOT_CONFIGURED`.
+- **Local auth-disabled development:** when `DEPLOYMENT_TARGET=local`, `APP_ENV` is
+  local/dev/test, and Cognito is not configured, owner-scoped endpoints fall back to
+  the local owner identity. The frontend development build mirrors this by sending
+  owner-scoped requests without a bearer token only when Cognito is not configured;
+  production frontend builds always require a token.
+- Ownership comes only from the verified token `sub` (or the local owner fallback).
+  Request bodies reject client-supplied `owner_sub` with `422 VALIDATION_ERROR`.
+
 ## Endpoints
 
 | Method | Path | Purpose |
@@ -66,6 +81,14 @@ All ground times are returned in UTC (ISO-8601 with `Z`). The API applies the
 | GET | `/practice-windows/{ground_id}` | Ranked hours and contiguous practice windows |
 | GET | `/recommendations?city=Bengaluru` | City ranking with best windows |
 | POST | `/notifications/subscribe` | Save notification preferences for a ground |
+| DELETE | `/notifications/subscribe/{ground_id}` | Unsubscribe an owned notification preference |
+| GET | `/practice-sessions/recommendations?ground_id=&duration_hours=` | Duration-aware practice-window recommendations (public; no private session data) |
+| POST | `/practice-sessions` | Create an owned practice session; returns evaluation and recommendations |
+| GET | `/practice-sessions` | List the authenticated owner's practice sessions |
+| GET | `/practice-sessions/{session_id}` | Get one owned practice session |
+| POST | `/practice-sessions/{session_id}/replan` | Evaluate replan alternatives without changing the session |
+| POST | `/practice-sessions/{session_id}/replan/confirm` | Confirm a replacement with optimistic version check |
+| GET | `/practice-sessions/{session_id}/replan-history` | Focused original/current plan and immutable replan decisions |
 
 ### GET /health
 
@@ -224,6 +247,141 @@ subscription threshold, the cooldown (`NOTIFICATION_COOLDOWN_MINUTES`, default
 180) has passed, and the alert signature differs from the last one. Delivery is
 through the single configured SNS topic (`SNS_TOPIC_ARN`); in mock mode alerts
 are only logged.
+
+## Practice sessions (Phase 6.2)
+
+Practice-session planning and replanning reuse the existing hourly forecast slots,
+scoring, confidence and freshness rules. They are deterministic, explainable planning
+aids — not machine-learning predictions and not medical safety claims. Session
+storage and concurrency details are in `docs/DATABASE.md`.
+
+### GET /practice-sessions/recommendations?ground_id={ground_id}&duration_hours={1-6}
+
+Public, ground-scoped recommendations with no owner or session data.
+
+- `ground_id`: required registered ground id (`404 GROUND_NOT_FOUND` if missing).
+- `duration_hours`: optional integer 1–6, default 3 (`400 INVALID_DURATION` if outside).
+- Response `data`: `ground_id`, `ground_name`, `generated_at`, `duration_hours`,
+  `horizon_hours`, `available`, `windows`, `confidence`, `data_freshness`,
+  `missing_data`, `stale_data`, `warnings`, `limitations`, `explanation`, `notes`.
+- Each window has `window_id`, `rank`, `start`, `end`, `score`,
+  `hourly_slot_count`, `pollutants_considered`, `explanation`, `warnings`,
+  `confidence`.
+- Candidate windows are filtered to starts strictly after the evaluation time
+  **before** ranking, non-overlap selection and the top-N limit. Ranks therefore run
+  `1..N`, counts in `explanation` match the returned list, and the described best
+  window is the first returned window. No usable forecast → `available=false`,
+  empty `windows`, `unknown` confidence and an explicit explanation.
+
+### POST /practice-sessions
+
+Owner-scoped create. Request body (`extra="forbid"`):
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `ground_id` | string | Yes | Registered ground id |
+| `planned_start` | ISO-8601 timestamp with offset | Yes | Must be strictly in the future, within `practice_session_max_days_ahead` (default 14 days), and aligned to a stored forecast slot boundary when usable forecast slots exist |
+| `duration_hours` | integer | Yes | 1–6 whole hours |
+| `practice_type` | string | No | `batting`, `bowling`, `fielding`, `general_practice` (default `general_practice`) |
+
+Validation:
+
+- Naive timestamps and extra fields (including `owner_sub`) return `422 VALIDATION_ERROR`.
+- Past/current starts return `400 PLANNED_START_IN_PAST`; starts too far ahead return
+  `400 PLANNED_START_TOO_FAR`.
+- **Slot alignment:** when the ground has usable forecast slots, `planned_start` must
+  match the stored hourly forecast grid. `400 PLANNED_START_NOT_ALIGNED` includes
+  `details.required_minute_in_ist` and `details.required_minute_in_utc` (the grid can
+  be `:00` or `:30` in IST because Open-Meteo local-hour slots are `:30` UTC). With no
+  stored forecast/no usable slots, alignment is not enforced and the session is
+  created with an `unavailable` evaluation.
+- Unknown ground returns `404 GROUND_NOT_FOUND`; malformed ids/durations/types return
+  `422 VALIDATION_ERROR`.
+
+Returns `201` with `data`: `session`, `evaluation`, `recommendations`.
+
+- `session`: `session_id` (`ps_<hex>`), `ground_id`, `ground_name`, `planned_start`,
+  `planned_end`, `original_planned_start`, `original_planned_end`, `duration_hours`,
+  `practice_type`, `status` (`planned`/`replanned`), `version`, `created_at`,
+  `updated_at`, `last_replanned_at`, `replan_count`, `replan_history`,
+  `planned_date` and `preferred_start_time` (IST computed fields). `owner_sub` is
+  never returned.
+- `evaluation`: `WindowEvaluation` for the exact planned window with `available`,
+  `status` (`available`, `stale`, `incomplete`, `unavailable`,
+  `outside_forecast_horizon`), `score` (0–100 or null), `confidence`,
+  `data_freshness`, `missing_data`, `stale_data`, `warnings`,
+  `pollutants_considered`, `explanation`. Missing required hours are never filled
+  or scored.
+- `recommendations`: same shape as the public recommendations endpoint.
+
+### GET /practice-sessions and GET /practice-sessions/{session_id}
+
+Owner-scoped list (`{count, sessions}` ordered newest first) and single-session view.
+Unknown and other-owner session ids both return `404 SESSION_NOT_FOUND` so session
+existence is not disclosed. Malformed session ids return `422 VALIDATION_ERROR`.
+
+### POST /practice-sessions/{session_id}/replan
+
+Evaluates the stored session against current forecast data **without mutating it**:
+
+- `original_evaluation`: fresh evaluation of the stored planned window.
+- `alternatives`: future windows at the same ground/duration, excluding the original
+  start and already-started windows **before** ranking/non-overlap/top-N selection, so
+  ranks are contiguous `1..N`. Each includes `alternative_id`, `rank`, `start`, `end`,
+  `score`, `confidence`, `data_freshness`, `pollutants_considered`, `warnings`,
+  `missing_data`, `stale_data`, `explanation`, `comparison_summary`,
+  `score_delta_vs_original`.
+- Also returns `session_id`, `ground_id`, `ground_name`, `evaluated_at`,
+  `session_version`, `requires_confirmation=true`, `no_alternative_reason`,
+  `confidence`, `data_freshness`, `missing_data`, `stale_data`, `warnings`,
+  `limitations`, `explanation`, `notes`.
+- Past stored sessions return `400 SESSION_IN_PAST`.
+
+### POST /practice-sessions/{session_id}/replan/confirm
+
+Request body (`extra="forbid"`):
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `expected_version` | integer | Yes | Must equal the stored session version |
+| `replacement_start` | ISO-8601 timestamp with offset | Yes | Must match a freshly evaluated alternative start |
+| `alternative_window_id` | string | No | If supplied, must match the matched alternative id |
+| `reason` | string | No | Max 500 chars; whitespace-only becomes the default reason |
+
+Confirmation re-evaluates current forecast data and requires the selected replacement
+to be available. Mismatched start/id returns `400 INVALID_REPLAN_SELECTION`; stale
+version or a lost concurrent update returns `409 SESSION_VERSION_CONFLICT`;
+unavailable/unmatched replacement or no longer evaluable window returns
+`409 REPLACEMENT_UNAVAILABLE`. Success returns `data {session, decision}` where the
+session version increments, `status="replanned"`, `original_planned_*` is preserved,
+and an immutable `ReplanRecord` is appended (`sequence`, `decided_at`,
+`selected_alternative_id`, original/replacement evaluations, `reason`,
+`comparison_summary`, `session_version_before`). Duplicate/stale confirms cannot
+mutate twice.
+
+### GET /practice-sessions/{session_id}/replan-history
+
+Owner-scoped response: `session_id`, `ground_id`, `ground_name`, `status`, `version`,
+`original_planned_start`, `original_planned_end`, `current_planned_start`,
+`current_planned_end`, `last_replanned_at`, `count`, `history` (ordered immutable
+`ReplanRecord` list).
+
+### Practice-session error codes
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 400 | `PLANNED_START_IN_PAST` | Planned start is not strictly in the future |
+| 400 | `PLANNED_START_TOO_FAR` | Planned start exceeds the configured planning window |
+| 400 | `PLANNED_START_NOT_ALIGNED` | Start does not align to the stored hourly forecast grid |
+| 400 | `INVALID_DURATION` | Duration outside 1–6 hours |
+| 400 | `SESSION_IN_PAST` | Replan attempted for a session that already started |
+| 400 | `INVALID_REPLAN_SELECTION` | Replacement start/id mismatch |
+| 401 | `UNAUTHENTICATED` | Auth enabled and token missing/invalid |
+| 404 | `GROUND_NOT_FOUND` / `SESSION_NOT_FOUND` | Missing ground / missing or non-owned session |
+| 409 | `SESSION_VERSION_CONFLICT` | Stale `expected_version` or concurrent update |
+| 409 | `REPLACEMENT_UNAVAILABLE` | Selected alternative is not currently available/evaluable |
+| 409 | `SESSION_ALREADY_EXISTS` | Session id collision on create |
+| 503 | `AUTH_PROVIDER_UNAVAILABLE` / `AUTH_NOT_CONFIGURED` | Auth dependency failure / deployed without auth config |
 
 ## Sample files
 

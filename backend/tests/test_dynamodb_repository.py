@@ -131,19 +131,27 @@ def test_forecast_round_trip_overwrites_by_key_and_removes_stale_slots(dynamo_en
     assert restored.is_mock is False
 
     # Check stored attributes and TTL directly.
-    items = resource.Table("test-forecasts").scan()["Items"]
+    table = resource.Table("test-forecasts")
+    all_items = table.scan()["Items"]
+    items = [item for item in all_items if item["ground_id"] == "g1"]
+    snapshots = [item for item in all_items if item["ground_id"] == "snapshot#g1"]
     assert len(items) == 48
+    assert len(snapshots) == 48
     assert all(item["expires_at"] == 1790000000 for item in items)
     assert all(item["source_type"] == "modelled_forecast" for item in items)
     assert isinstance(items[0]["pm2_5"], Decimal)
+    assert all("#" in item["forecast_at"] for item in snapshots)
 
-    # Re-ingesting the same series updates records in place (no duplicate rows).
+    # Re-ingesting the same series updates current records but keeps one snapshot per run.
     assert repo.put_forecast_series(series, expires_at=1790000100) == 48
-    items = resource.Table("test-forecasts").scan()["Items"]
+    all_items = table.scan()["Items"]
+    items = [item for item in all_items if item["ground_id"] == "g1"]
+    snapshots = [item for item in all_items if item["ground_id"] == "snapshot#g1"]
     assert len(items) == 48
+    assert len(snapshots) == 48
     assert all(item["expires_at"] == 1790000100 for item in items)
 
-    # A shorter partial fetch replaces the forecast and removes old slots beyond its range.
+    # A shorter partial fetch replaces current slots and adds a new dated snapshot.
     partial = make_series(ground, hours=3, ozone=[None, 50.0, 50.0], fetched_at=FIXED_NOW + timedelta(hours=1))
     assert repo.put_forecast_series(partial, expires_at=1790000200) == 3
     restored_partial = repo.get_forecast_series("g1")
@@ -152,7 +160,9 @@ def test_forecast_round_trip_overwrites_by_key_and_removes_stale_slots(dynamo_en
     assert restored_partial.slots[0].ozone is None
     assert restored_partial.validation_status.value == "partially_valid"
     assert restored_partial.warnings == partial.warnings
-    assert len(resource.Table("test-forecasts").scan()["Items"]) == 3
+    all_items = table.scan()["Items"]
+    assert len([item for item in all_items if item["ground_id"] == "g1"]) == 3
+    assert len([item for item in all_items if item["ground_id"] == "snapshot#g1"]) == 51
 
 
 def test_forecast_put_on_empty_ground_and_no_forecast_returns_none(dynamo_env):
