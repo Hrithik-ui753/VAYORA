@@ -1,12 +1,13 @@
 /* oxlint-disable */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { RefreshCw, ChevronDown, ChevronUp, Check } from "lucide-react";
+import { RefreshCw, ChevronDown, ChevronUp, Check, Search } from "lucide-react";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Input } from "../components/ui/Input";
 import { Button } from "../components/ui/Button";
+import { LoadingState } from "../components/ui/LoadingState";
 import { fetchRecommendations, fetchPracticeWindows } from "../api";
 import { useAsync } from "../hooks/useAsync";
 import { formatNumber, formatDate, confidenceLabel } from "../utils/format";
@@ -19,20 +20,26 @@ interface PracticeState {
 }
 
 export function RecommendationsPage() {
-  const [city, setCity] = useState("Bengaluru");
-  const [submittedCity, setSubmittedCity] = useState("Bengaluru");
+  const [city, setCity] = useState("");
+  const [submittedCity, setSubmittedCity] = useState("");
+  const [validationError, setValidationError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedCompare, setSelectedCompare] = useState<Set<string>>(new Set());
   const [practiceByGround, setPracticeByGround] = useState<Record<string, PracticeState>>({});
 
-  const { data, loading, error, reload } = useAsync(() => fetchRecommendations(submittedCity), [submittedCity]);
+  const hasQuery = submittedCity.trim().length > 0;
+  const { data, loading, error, reload } = useAsync(async () => {
+    const cityToLoad = submittedCity.trim();
+    if (!cityToLoad) return null;
+    return fetchRecommendations(cityToLoad);
+  }, [submittedCity]);
   const result = data?.data ?? null;
   const dataMode = data?.meta.data_mode;
 
   const availableCount = result?.grounds.filter((g) => g.available).length ?? 0;
 
-  const loadPractice = async (groundId: string) => {
-    if (practiceByGround[groundId]) return;
+  const loadPractice = async (groundId: string, force = false) => {
+    if (!force && practiceByGround[groundId]) return;
     setPracticeByGround((prev) => ({ ...prev, [groundId]: { loading: true, error: null, data: null } }));
     try {
       const response = await fetchPracticeWindows(groundId, { hours: 24, windowHours: 3, limit: 5 });
@@ -67,16 +74,35 @@ export function RecommendationsPage() {
     });
   };
 
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = city.trim();
+    if (!trimmed) {
+      setValidationError("Enter a city to load recommendations. No default city is assumed.");
+      return;
+    }
+    setValidationError(null);
+    if (trimmed !== submittedCity) {
+      setExpanded(new Set());
+      setSelectedCompare(new Set());
+      setPracticeByGround({});
+      setSubmittedCity(trimmed);
+    } else {
+      reload();
+    }
+  };
+
   const compareHref =
     selectedCompare.size >= 2
       ? `/compare?grounds=${Array.from(selectedCompare).join(",")}`
       : "/compare";
 
-  if (loading) {
+  if (hasQuery && loading) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" role="status" aria-live="polite">
+        <span className="sr-only">Loading recommendations...</span>
         <h1 className="font-display text-3xl text-ink">City recommendations</h1>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2" aria-hidden="true">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-32 animate-pulse rounded-lg border border-line bg-panel" />
           ))}
@@ -85,14 +111,21 @@ export function RecommendationsPage() {
     );
   }
 
-  if (error) {
+  if (hasQuery && error) {
     return (
       <div className="space-y-6">
         <h1 className="font-display text-3xl text-ink">City recommendations</h1>
-        <EmptyState title="Unable to load recommendations" description={error.message} icon={<RefreshCw className="h-8 w-8" />} />
-        <button type="button" onClick={reload} className="text-sm font-medium text-accent hover:underline">
-          Retry
-        </button>
+        <EmptyState
+          headingLevel={2}
+          title="Unable to load recommendations"
+          description={error.message}
+          icon={<RefreshCw className="h-8 w-8" aria-hidden="true" />}
+          action={
+            <Button type="button" variant="secondary" onClick={reload}>
+              Retry recommendations
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -110,21 +143,43 @@ export function RecommendationsPage() {
         {result && <Badge tone="info">{result.grounds.length} recommendations</Badge>}
       </div>
 
-      <Card>
-        <CardHeader title="City" description="Enter a city to rank registered grounds." />
-        <form
-          className="flex flex-col gap-3 sm:flex-row sm:items-center"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setSubmittedCity(city.trim() || "Bengaluru");
-          }}
-        >
-          <Input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Bengaluru" aria-label="City" />
+      <Card className="min-w-0">
+        <CardHeader title="City" description="Enter a city to rank registered grounds. No default city is assumed." />
+        <form className="flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={handleSubmit} noValidate>
+          <div className="flex-1">
+            <label htmlFor="recommendations-city" className="mb-1 block text-xs font-medium uppercase tracking-wide text-muted">
+              City
+            </label>
+            <Input
+              id="recommendations-city"
+              value={city}
+              onChange={(e) => {
+                setCity(e.target.value);
+                if (validationError) setValidationError(null);
+              }}
+              placeholder="Enter a city"
+              aria-label="City"
+              aria-invalid={validationError ? true : undefined}
+              aria-describedby={validationError ? "recommendations-city-error" : undefined}
+            />
+            {validationError && (
+              <p id="recommendations-city-error" role="alert" className="mt-1 text-xs text-danger">
+                {validationError}
+              </p>
+            )}
+          </div>
           <Button type="submit">Load</Button>
         </form>
       </Card>
 
-      {result && (
+      {!hasQuery ? (
+        <EmptyState
+          headingLevel={2}
+          title="Enter a city to see recommendations"
+          description="Recommendations are requested only for a city you enter. No default city or environmental value is assumed."
+          icon={<Search className="h-8 w-8" aria-hidden="true" />}
+        />
+      ) : result ? (
         <>
           <Card>
             <CardHeader title="Recommendation overview" description="Summary of the returned recommendations." />
@@ -173,21 +228,24 @@ export function RecommendationsPage() {
                           </Badge>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => toggleCompare(rec.ground_id)}
-                          className={`rounded-md border px-3 py-2 text-sm ${isSelected ? "border-accent bg-accent-soft text-accent" : "border-line bg-panel text-ink"}`}
+                          className={`inline-flex h-10 items-center gap-1 rounded-md border px-3 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${isSelected ? "border-accent bg-accent-soft text-accent" : "border-line bg-panel text-ink"}`}
                           aria-pressed={isSelected}
+                          aria-label={`Compare ${rec.ground_name}`}
                         >
-                          {isSelected ? <Check className="inline h-4 w-4" /> : null} Compare
+                          {isSelected ? <Check className="inline h-4 w-4" aria-hidden="true" /> : null} Compare
                         </button>
                         <button
                           type="button"
                           onClick={() => toggleExpanded(rec.ground_id)}
-                          className="rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink"
+                          className="inline-flex h-10 items-center gap-1 rounded-md border border-line bg-panel px-3 text-sm text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                          aria-expanded={isExpanded}
+                          aria-controls={`why-${rec.ground_id}`}
                         >
-                          {isExpanded ? <ChevronUp className="inline h-4 w-4" /> : <ChevronDown className="inline h-4 w-4" />} Why this ground?
+                          {isExpanded ? <ChevronUp className="inline h-4 w-4" aria-hidden="true" /> : <ChevronDown className="inline h-4 w-4" aria-hidden="true" />} Why this ground?
                         </button>
                       </div>
                     </div>
@@ -207,7 +265,7 @@ export function RecommendationsPage() {
                     )}
 
                     {isExpanded && (
-                      <div className="mt-4 space-y-4 border-t border-line pt-4">
+                      <div id={`why-${rec.ground_id}`} className="mt-4 space-y-4 border-t border-line pt-4">
                         <div>
                           <h3 className="text-sm font-semibold text-ink">Why this ground?</h3>
                           <p className="mt-1 text-xs text-muted">
@@ -251,13 +309,13 @@ export function RecommendationsPage() {
 
                         <div>
                           <h3 className="text-sm font-semibold text-ink">Practice opportunity</h3>
-                          {practice?.loading && <p className="mt-1 text-sm text-muted">Loading practice windows...</p>}
+                          {practice?.loading && <LoadingState message="Loading practice windows..." className="mt-1" />}
                           {practice?.error && (
-                            <div className="mt-1">
+                            <div className="mt-1 space-y-2" role="alert">
                               <p className="text-sm text-danger">{practice.error}</p>
-                              <button type="button" onClick={() => void loadPractice(rec.ground_id)} className="text-sm font-medium text-accent hover:underline">
-                                Retry
-                              </button>
+                              <Button type="button" variant="secondary" size="sm" onClick={() => void loadPractice(rec.ground_id, true)}>
+                                Retry practice windows
+                              </Button>
                             </div>
                           )}
                           {practice?.data && (
@@ -308,7 +366,7 @@ export function RecommendationsPage() {
           <div className="flex flex-wrap items-center gap-3">
             <Link
               to={compareHref}
-              className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-accent/90"
+              className="inline-flex h-10 items-center rounded-md bg-accent px-4 text-sm font-medium text-white hover:bg-accent/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               {selectedCompare.size >= 2 ? `Compare selected (${selectedCompare.size})` : "Open Compare page"}
             </Link>
@@ -343,7 +401,7 @@ export function RecommendationsPage() {
             </Card>
           )}
         </>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -67,6 +67,28 @@ body {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
+
+.break-anywhere {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Color-independent cue for low-confidence or incomplete timeline bars. */
+.timeline-warn {
+  background-color: var(--color-warn);
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(11, 18, 32, 0.28) 0,
+    rgba(11, 18, 32, 0.28) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}
+
+#main-content:focus {
+  outline: none;
+}
+
 @keyframes fadeUp {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }

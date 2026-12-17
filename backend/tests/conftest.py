@@ -40,6 +40,7 @@ def make_ground(
     latitude: float = 12.9716,
     longitude: float = 77.5946,
     nearest_monitoring_station_id: str | None = "STN-1",
+    characteristics: dict[str, Any] | None = None,
 ) -> Ground:
     return Ground(
         ground_id=ground_id,
@@ -51,6 +52,7 @@ def make_ground(
         nearest_monitoring_station_id=nearest_monitoring_station_id,
         created_at=FIXED_NOW,
         updated_at=FIXED_NOW,
+        **(characteristics or {}),
     )
 
 
@@ -66,32 +68,51 @@ def make_series(
     nitrogen_dioxide: Any = 10.0,
     is_mock: bool = False,
     source: str | None = None,
+    weather: dict[str, Any] | None = None,
+    provider_coordinates: tuple[float, float] | None = None,
+    weather_provenance: dict[str, Any] | None = None,
 ) -> ForecastSeries:
     begin = start or floor_hour(FIXED_NOW)
     times = [
         (begin + timedelta(hours=index)).astimezone(IST).strftime("%Y-%m-%dT%H:%M")
         for index in range(hours)
     ]
+    payload_latitude, payload_longitude = provider_coordinates or (ground.latitude, ground.longitude)
+    hourly: dict[str, Any] = {
+        "time": times,
+        "pm2_5": [_expand(pm2_5, index) for index in range(hours)],
+        "pm10": [_expand(pm10, index) for index in range(hours)],
+        "ozone": [_expand(ozone, index) for index in range(hours)],
+        "nitrogen_dioxide": [_expand(nitrogen_dioxide, index) for index in range(hours)],
+    }
+    hourly_units: dict[str, str] = {
+        "time": "iso8601",
+        "pm2_5": "µg/m³",
+        "pm10": "µg/m³",
+        "ozone": "µg/m³",
+        "nitrogen_dioxide": "µg/m³",
+    }
+    if weather:
+        weather_units = {
+            "temperature_2m": "°C",
+            "relative_humidity_2m": "%",
+            "dew_point_2m": "°C",
+            "wind_speed_10m": "km/h",
+            "cloud_cover": "%",
+            "precipitation": "mm",
+            "wind_direction_10m": "°",
+        }
+        for field, value in weather.items():
+            hourly[field] = [_expand(value, index) for index in range(hours)]
+            hourly_units[field] = weather_units.get(field, "")
     payload = {
-        "latitude": ground.latitude,
-        "longitude": ground.longitude,
+        "latitude": payload_latitude,
+        "longitude": payload_longitude,
         "generationtime_ms": 0.4,
         "timezone": "Asia/Kolkata",
         "timezone_abbreviation": "IST",
-        "hourly_units": {
-            "time": "iso8601",
-            "pm2_5": "µg/m³",
-            "pm10": "µg/m³",
-            "ozone": "µg/m³",
-            "nitrogen_dioxide": "µg/m³",
-        },
-        "hourly": {
-            "time": times,
-            "pm2_5": [_expand(pm2_5, index) for index in range(hours)],
-            "pm10": [_expand(pm10, index) for index in range(hours)],
-            "ozone": [_expand(ozone, index) for index in range(hours)],
-            "nitrogen_dioxide": [_expand(nitrogen_dioxide, index) for index in range(hours)],
-        },
+        "hourly_units": hourly_units,
+        "hourly": hourly,
     }
     return DataValidator().validate_forecast_payload(
         payload,
@@ -104,6 +125,7 @@ def make_series(
         is_mock=is_mock,
         requested_hours=hours,
         max_slots=48,
+        weather_provenance=weather_provenance,
     )
 
 

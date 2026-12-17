@@ -26,6 +26,31 @@ POLLUTANT_UNITS: dict[str, str] = {
     "nitrogen_dioxide": "µg/m³",
 }
 
+# Optional regional weather variables. They are provider grid-cell values and are
+# never adjusted per ground. Negative temperatures are valid; they are never zero-filled.
+WEATHER_FIELDS: tuple[str, ...] = (
+    "temperature_2m",
+    "relative_humidity_2m",
+    "dew_point_2m",
+    "wind_speed_10m",
+    "cloud_cover",
+)
+
+# Additive optional regional weather fields used for rainfall and wind-transport
+# context. They are optional so older payloads and stored snapshots remain valid.
+EXTENDED_WEATHER_FIELDS: tuple[str, ...] = ("precipitation", "wind_direction_10m")
+ALL_WEATHER_FIELDS: tuple[str, ...] = WEATHER_FIELDS + EXTENDED_WEATHER_FIELDS
+
+WEATHER_UNITS: dict[str, str] = {
+    "temperature_2m": "°C",
+    "relative_humidity_2m": "%",
+    "dew_point_2m": "°C",
+    "wind_speed_10m": "km/h",
+    "cloud_cover": "%",
+    "precipitation": "mm",
+    "wind_direction_10m": "°",
+}
+
 
 class ValidationStatus(str, Enum):
     VALID = "valid"
@@ -43,6 +68,14 @@ class ForecastSlot(BaseModel):
     pm10: float | None = None
     ozone: float | None = None
     nitrogen_dioxide: float | None = None
+    # Optional regional weather at the provider grid cell. Not ground measurements.
+    temperature_2m: float | None = None
+    relative_humidity_2m: float | None = None
+    dew_point_2m: float | None = None
+    wind_speed_10m: float | None = None
+    cloud_cover: float | None = None
+    precipitation: float | None = None
+    wind_direction_10m: float | None = None
     validation_status: ValidationStatus = ValidationStatus.VALID
     warnings: list[str] = Field(default_factory=list)
 
@@ -56,6 +89,55 @@ class ForecastSlot(BaseModel):
 
     def present_pollutants(self) -> list[str]:
         return [field for field in POLLUTANT_FIELDS if getattr(self, field) is not None]
+
+    def present_weather(self) -> list[str]:
+        return [field for field in ALL_WEATHER_FIELDS if getattr(self, field) is not None]
+
+
+class WeatherSlot(BaseModel):
+    """One hourly regional weather slot from a provider grid cell."""
+
+    forecast_at: datetime
+    temperature_2m: float | None = None
+    relative_humidity_2m: float | None = None
+    dew_point_2m: float | None = None
+    wind_speed_10m: float | None = None
+    cloud_cover: float | None = None
+    precipitation: float | None = None
+    wind_direction_10m: float | None = None
+    validation_status: ValidationStatus = ValidationStatus.VALID
+    warnings: list[str] = Field(default_factory=list)
+
+    @field_validator("forecast_at")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+    def weather_map(self) -> dict[str, float | None]:
+        return {field: getattr(self, field) for field in ALL_WEATHER_FIELDS}
+
+
+class WeatherSeries(BaseModel):
+    """Validated regional weather forecast series from a separate weather source."""
+
+    source: str
+    source_type: Literal["modelled_forecast", "synthetic_forecast"]
+    is_mock: bool = False
+    fetched_at: datetime
+    timezone: str = "Asia/Kolkata"
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    provider_grid: dict[str, Any] = Field(default_factory=dict)
+    validation_status: ValidationStatus = ValidationStatus.VALID
+    warnings: list[str] = Field(default_factory=list)
+    hourly_units: dict[str, str] = Field(default_factory=dict)
+    model_metadata: dict[str, Any] = Field(default_factory=dict)
+    slots: list[WeatherSlot] = Field(default_factory=list)
+
+    @field_validator("fetched_at")
+    @classmethod
+    def _utc(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
 
 
 class ForecastSeries(BaseModel):
@@ -73,6 +155,8 @@ class ForecastSeries(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     hourly_units: dict[str, str] = Field(default_factory=dict)
     model_metadata: dict[str, Any] = Field(default_factory=dict)
+    # Separate weather source/grid provenance when optional weather variables exist.
+    weather_provenance: dict[str, Any] = Field(default_factory=dict)
     slots: list[ForecastSlot] = Field(default_factory=list)
 
     @field_validator("fetched_at")
@@ -89,6 +173,9 @@ class ForecastSeries(BaseModel):
                 result.append(slot)
         return result
 
+    def weather_slots(self) -> list[ForecastSlot]:
+        return [slot for slot in self.slots if slot.present_weather()]
+
 
 class ForecastSlotRecord(BaseModel):
     """DynamoDB-shaped forecast record: one item per ground and forecast hour."""
@@ -101,6 +188,13 @@ class ForecastSlotRecord(BaseModel):
     pm10: float | None = None
     ozone: float | None = None
     nitrogen_dioxide: float | None = None
+    temperature_2m: float | None = None
+    relative_humidity_2m: float | None = None
+    dew_point_2m: float | None = None
+    wind_speed_10m: float | None = None
+    cloud_cover: float | None = None
+    precipitation: float | None = None
+    wind_direction_10m: float | None = None
     validation_status: ValidationStatus = ValidationStatus.VALID
     warnings: list[str] = Field(default_factory=list)
     source: str
@@ -112,6 +206,7 @@ class ForecastSlotRecord(BaseModel):
     longitude: float
     hourly_units: dict[str, str] = Field(default_factory=dict)
     model_metadata: dict[str, Any] = Field(default_factory=dict)
+    weather_provenance: dict[str, Any] = Field(default_factory=dict)
     series_warnings: list[str] = Field(default_factory=list)
     series_validation_status: ValidationStatus | None = None
     expires_at: int | None = None
@@ -133,6 +228,13 @@ def forecast_slot_records(series: ForecastSeries, expires_at: int | None = None)
                 pm10=slot.pm10,
                 ozone=slot.ozone,
                 nitrogen_dioxide=slot.nitrogen_dioxide,
+                temperature_2m=slot.temperature_2m,
+                relative_humidity_2m=slot.relative_humidity_2m,
+                dew_point_2m=slot.dew_point_2m,
+                wind_speed_10m=slot.wind_speed_10m,
+                cloud_cover=slot.cloud_cover,
+                precipitation=slot.precipitation,
+                wind_direction_10m=slot.wind_direction_10m,
                 validation_status=slot.validation_status,
                 warnings=list(slot.warnings),
                 source=series.source,
@@ -144,6 +246,7 @@ def forecast_slot_records(series: ForecastSeries, expires_at: int | None = None)
                 longitude=series.longitude,
                 hourly_units=dict(series.hourly_units),
                 model_metadata=dict(series.model_metadata),
+                weather_provenance=dict(series.weather_provenance),
                 series_warnings=list(series.warnings),
                 series_validation_status=series.validation_status,
                 expires_at=expires_at,
@@ -169,6 +272,13 @@ def forecast_series_from_records(
             pm10=record.pm10,
             ozone=record.ozone,
             nitrogen_dioxide=record.nitrogen_dioxide,
+            temperature_2m=record.temperature_2m,
+            relative_humidity_2m=record.relative_humidity_2m,
+            dew_point_2m=record.dew_point_2m,
+            wind_speed_10m=record.wind_speed_10m,
+            cloud_cover=record.cloud_cover,
+            precipitation=record.precipitation,
+            wind_direction_10m=record.wind_direction_10m,
             validation_status=record.validation_status,
             warnings=list(record.warnings),
         )
@@ -194,6 +304,7 @@ def forecast_series_from_records(
         warnings=list(series_warnings),
         hourly_units=dict(first.hourly_units),
         model_metadata=dict(first.model_metadata),
+        weather_provenance=dict(first.weather_provenance),
         slots=slots,
     )
 
@@ -215,6 +326,13 @@ class ForecastSnapshotRecord(BaseModel):
     pm10: float | None = None
     ozone: float | None = None
     nitrogen_dioxide: float | None = None
+    temperature_2m: float | None = None
+    relative_humidity_2m: float | None = None
+    dew_point_2m: float | None = None
+    wind_speed_10m: float | None = None
+    cloud_cover: float | None = None
+    precipitation: float | None = None
+    wind_direction_10m: float | None = None
     validation_status: ValidationStatus = ValidationStatus.VALID
     warnings: list[str] = Field(default_factory=list)
     source: str
@@ -225,6 +343,7 @@ class ForecastSnapshotRecord(BaseModel):
     longitude: float
     hourly_units: dict[str, str] = Field(default_factory=dict)
     model_metadata: dict[str, Any] = Field(default_factory=dict)
+    weather_provenance: dict[str, Any] = Field(default_factory=dict)
     series_warnings: list[str] = Field(default_factory=list)
     series_validation_status: ValidationStatus | None = None
     expires_at: int | None = None
@@ -254,6 +373,13 @@ def forecast_snapshot_records(
                 pm10=slot.pm10,
                 ozone=slot.ozone,
                 nitrogen_dioxide=slot.nitrogen_dioxide,
+                temperature_2m=slot.temperature_2m,
+                relative_humidity_2m=slot.relative_humidity_2m,
+                dew_point_2m=slot.dew_point_2m,
+                wind_speed_10m=slot.wind_speed_10m,
+                cloud_cover=slot.cloud_cover,
+                precipitation=slot.precipitation,
+                wind_direction_10m=slot.wind_direction_10m,
                 validation_status=slot.validation_status,
                 warnings=list(slot.warnings),
                 source=series.source,
@@ -264,6 +390,7 @@ def forecast_snapshot_records(
                 longitude=series.longitude,
                 hourly_units=dict(series.hourly_units),
                 model_metadata=dict(series.model_metadata),
+                weather_provenance=dict(series.weather_provenance),
                 series_warnings=list(series.warnings),
                 series_validation_status=series.validation_status,
                 expires_at=expires_at,

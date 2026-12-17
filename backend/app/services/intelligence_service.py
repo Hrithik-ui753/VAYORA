@@ -254,6 +254,10 @@ class IntelligenceService:
                 "longitude": ground.longitude,
                 "hourly_units": dict(POLLUTANT_UNITS),
                 "model_metadata": {},
+                "weather_provenance": {},
+                "weather_available": False,
+                "provider_grid": {},
+                "location_resolution": None,
                 "validation_status": ValidationStatus.UNAVAILABLE.value,
                 "effective_status": ValidationStatus.UNAVAILABLE.value,
                 "is_stale": False,
@@ -292,6 +296,19 @@ class IntelligenceService:
                 "longitude": series.longitude,
                 "hourly_units": series.hourly_units or dict(POLLUTANT_UNITS),
                 "model_metadata": series.model_metadata,
+                "weather_provenance": series.weather_provenance,
+                "weather_available": any(slot.present_weather() for slot in selected),
+                "provider_grid": (
+                    series.weather_provenance.get("provider_grid", {})
+                    if isinstance(series.weather_provenance, dict)
+                    else {}
+                ),
+                "location_resolution": (
+                    (series.weather_provenance.get("provider_grid") or {}).get("location_resolution")
+                    if isinstance(series.weather_provenance, dict)
+                    and isinstance(series.weather_provenance.get("provider_grid"), dict)
+                    else None
+                ),
                 "validation_status": series.validation_status.value,
                 "effective_status": effective_status.value,
                 "is_stale": is_stale,
@@ -301,6 +318,14 @@ class IntelligenceService:
                 "warnings": list(dict.fromkeys(warnings)),
                 "slots": [slot.model_dump(mode="json") for slot in selected],
             }
+
+        if series is not None and (
+            series.weather_provenance or any(slot.present_weather() for slot in series.slots)
+        ):
+            notes.append(
+                "Optional regional weather fields are modelled provider-grid values, not ground-level measurements; "
+                "their separate source, grid resolution and timestamp are recorded in weather_provenance."
+            )
 
         return {
             "ground": ground.model_dump(mode="json"),

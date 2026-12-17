@@ -1,10 +1,14 @@
 /* oxlint-disable */
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Info, ShieldCheck } from "lucide-react";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Input } from "../components/ui/Input";
+import { Select } from "../components/ui/Select";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
+import { Alert } from "../components/ui/Alert";
+import { LoadingState } from "../components/ui/LoadingState";
 import { EmptyState } from "../components/ui/EmptyState";
 import { fetchGrounds, subscribeNotifications, unsubscribeNotifications } from "../api";
 import { ApiClientError } from "../api/client";
@@ -29,6 +33,7 @@ export function NotificationsPage() {
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [unsubscribeError, setUnsubscribeError] = useState<string | null>(null);
   const [unsubscribeMessage, setUnsubscribeMessage] = useState<string | null>(null);
+  const [subscribeMessage, setSubscribeMessage] = useState<string | null>(null);
 
   const authState =
     !auth.isConfigured ? "Auth disabled (local mode)" : auth.isAuthenticated ? "Signed in" : "Sign in required";
@@ -37,6 +42,9 @@ export function NotificationsPage() {
     e.preventDefault();
     setError(null);
     setResult(null);
+    setSubscribeMessage(null);
+    setUnsubscribeMessage(null);
+    setUnsubscribeError(null);
 
     const t = Number(threshold);
     if (!effectiveGroundId) {
@@ -64,6 +72,7 @@ export function NotificationsPage() {
         score_change_threshold: t,
       });
       setResult(res.data);
+      setSubscribeMessage("Subscription request accepted and saved.");
     } catch (err) {
       if (err instanceof ApiClientError) {
         if (err.status === 401) setError("Authentication required. Sign in to manage notifications.");
@@ -79,6 +88,7 @@ export function NotificationsPage() {
 
   async function onUnsubscribe() {
     if (!result) return;
+    setSubscribeMessage(null);
     setUnsubscribeError(null);
     setUnsubscribeMessage(null);
     setUnsubscribing(true);
@@ -104,7 +114,7 @@ export function NotificationsPage() {
     return (
       <div className="space-y-6">
         <h1 className="font-display text-3xl text-ink">Notifications</h1>
-        <p className="text-sm text-muted">Loading grounds...</p>
+        <LoadingState message="Loading grounds..." />
       </div>
     );
   }
@@ -113,10 +123,17 @@ export function NotificationsPage() {
     return (
       <div className="space-y-6">
         <h1 className="font-display text-3xl text-ink">Notifications</h1>
-        <EmptyState title="Unable to load grounds" description={groundsState.error.message} icon={<ShieldCheck className="h-8 w-8" />} />
-        <button type="button" onClick={groundsState.reload} className="text-sm font-medium text-accent hover:underline">
-          Retry
-        </button>
+        <EmptyState
+          headingLevel={2}
+          title="Unable to load grounds"
+          description={groundsState.error.message}
+          icon={<ShieldCheck className="h-8 w-8" aria-hidden="true" />}
+          action={
+            <Button type="button" variant="secondary" onClick={groundsState.reload}>
+              Retry grounds
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -133,18 +150,27 @@ export function NotificationsPage() {
         <Badge tone={auth.isConfigured ? (auth.isAuthenticated ? "success" : "warn") : "neutral"}>{authState}</Badge>
       </div>
 
-      <Card>
+      {auth.isConfigured && !auth.isAuthenticated && (
+        <Alert tone="info" title="Sign in required">
+          <span>
+            Sign in to manage alerts for your own subscriptions.{" "}
+            <Link to="/login" className="font-medium underline">Go to sign in</Link>
+          </span>
+        </Alert>
+      )}
+
+      <Card className="min-w-0">
         <CardHeader title="Notification setup" description="Choose a ground, email address, and score-change threshold." />
         <form className="space-y-4" onSubmit={onSubmit}>
           <div>
             <label className="mb-1 block text-xs font-medium text-muted" htmlFor="groundId">
               Ground
             </label>
-            <select
+            <Select
               id="groundId"
               value={effectiveGroundId}
               onChange={(e) => setGroundId(e.target.value)}
-              className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+              className="w-full"
               aria-label="Select ground"
             >
               {grounds.map((g) => (
@@ -152,7 +178,7 @@ export function NotificationsPage() {
                   {g.ground_name} — {g.city}
                 </option>
               ))}
-            </select>
+            </Select>
             {grounds.length === 0 && <p className="mt-1 text-xs text-muted">No grounds are registered.</p>}
           </div>
 
@@ -163,9 +189,12 @@ export function NotificationsPage() {
             <Input
               id="email"
               type="email"
+              autoComplete="email"
+              required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
+              aria-invalid={error === "Email is required." || error === "Enter a valid email address." || undefined}
             />
             <p className="mt-1 text-xs text-muted">
               {auth.isConfigured && auth.isAuthenticated
@@ -184,6 +213,7 @@ export function NotificationsPage() {
               min={1}
               max={100}
               step={1}
+              required
               value={threshold}
               onChange={(e) => setThreshold(e.target.value)}
             />
@@ -215,12 +245,21 @@ export function NotificationsPage() {
           </Card>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="submit" disabled={submitting || grounds.length === 0}>
+            <Button type="submit" loading={submitting} disabled={grounds.length === 0}>
               {submitting ? "Saving..." : "Save preference"}
             </Button>
           </div>
 
-          {error && <p className="text-sm text-danger">{error}</p>}
+          {error && (
+            <div role="alert" className="space-y-1 text-sm text-danger">
+              <p>{error}</p>
+              {error.startsWith("Authentication required") && (
+                <Link to="/login" className="inline-block font-medium text-accent hover:underline">
+                  Sign in again
+                </Link>
+              )}
+            </div>
+          )}
 
           <p className="flex items-start gap-2 text-xs text-muted">
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -232,6 +271,11 @@ export function NotificationsPage() {
       {result ? (
         <Card>
           <CardHeader title="Subscription response" description="What the backend confirmed." />
+          {subscribeMessage && (
+            <p role="status" aria-live="polite" className="mb-3 text-sm text-accent">
+              {subscribeMessage}
+            </p>
+          )}
           <dl className="grid gap-3 sm:grid-cols-2 text-sm">
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Request status</dt>
@@ -249,15 +293,15 @@ export function NotificationsPage() {
             </div>
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Subscription ID</dt>
-              <dd className="mt-1 text-ink">{result.subscription_id}</dd>
+              <dd className="mt-1 break-anywhere text-ink">{result.subscription_id}</dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Ground</dt>
-              <dd className="mt-1 text-ink">{result.ground_id}</dd>
+              <dd className="mt-1 break-anywhere text-ink">{result.ground_id}</dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email</dt>
-              <dd className="mt-1 text-ink">{result.email}</dd>
+              <dd className="mt-1 break-anywhere text-ink">{result.email}</dd>
             </div>
             <div>
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Threshold</dt>
@@ -297,25 +341,34 @@ export function NotificationsPage() {
               <p className="mt-2">Delivery registration failed. Resubmit the preference to retry.</p>
             )}
           </div>
-          {unsubscribeMessage && <p className="mt-4 text-sm text-accent">{unsubscribeMessage}</p>}
-          {unsubscribeError && <p className="mt-4 text-sm text-danger">{unsubscribeError}</p>}
+          {unsubscribeMessage && (
+            <p role="status" aria-live="polite" className="mt-4 text-sm text-accent">
+              {unsubscribeMessage}
+            </p>
+          )}
+          {unsubscribeError && (
+            <p role="alert" className="mt-4 text-sm text-danger">
+              {unsubscribeError}
+            </p>
+          )}
           {result.can_unsubscribe && result.lifecycle_state !== "INACTIVE" && (
             <div className="mt-4 space-y-3 border-t border-line pt-4">
               {!confirmUnsubscribe ? (
-                <button
+                <Button
                   type="button"
+                  variant="secondary"
+                  className="border-danger text-danger hover:bg-danger/5"
                   onClick={() => setConfirmUnsubscribe(true)}
-                  className="rounded-md border border-danger px-4 py-2 text-sm font-medium text-danger hover:bg-danger/5"
                 >
                   Unsubscribe
-                </button>
+                </Button>
               ) : (
                 <div className="rounded-md border border-danger/40 bg-danger/5 p-3">
                   <p className="text-sm text-ink">
                     Confirm unsubscribe for this ground. Alerts will stop after the SNS subscription is removed.
                   </p>
                   <div className="mt-3 flex flex-wrap gap-3">
-                    <Button type="button" variant="danger" disabled={unsubscribing} onClick={() => void onUnsubscribe()}>
+                    <Button type="button" variant="danger" loading={unsubscribing} onClick={() => void onUnsubscribe()}>
                       {unsubscribing ? "Unsubscribing..." : "Confirm unsubscribe"}
                     </Button>
                     <Button type="button" variant="secondary" disabled={unsubscribing} onClick={() => setConfirmUnsubscribe(false)}>

@@ -21,18 +21,22 @@ export function CardHeader({
   title,
   description,
   action,
+  titleId,
 }: {
   title: string;
   description?: string;
   action?: ReactNode;
+  titleId?: string;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4 mb-4">
-      <div>
-        <h2 className="text-lg font-semibold text-ink">{title}</h2>
+    <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <h2 id={titleId} className="text-lg font-semibold text-ink">
+          {title}
+        </h2>
         {description && <p className="mt-1 text-sm text-muted">{description}</p>}
       </div>
-      {action}
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   );
 }

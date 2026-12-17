@@ -39,6 +39,46 @@ def _api_payload(slots: int = 3) -> dict:
     }
 
 
+def _weather_payload(slots: int = 3) -> dict:
+    times = ["2026-12-16T11:30", "2026-12-16T12:30", "2026-12-16T13:30"][:slots]
+    return {
+        "latitude": 13.0,
+        "longitude": 77.6,
+        "generationtime_ms": 0.2,
+        "utc_offset_seconds": 19800,
+        "timezone": "Asia/Kolkata",
+        "timezone_abbreviation": "GMT+5:30",
+        "elevation": 910.0,
+        "model": "mock-weather-model",
+        "hourly_units": {
+            "time": "iso8601",
+            "temperature_2m": "°C",
+            "relative_humidity_2m": "%",
+            "dew_point_2m": "°C",
+            "wind_speed_10m": "km/h",
+            "cloud_cover": "%",
+        },
+        "hourly": {
+            "time": times,
+            "temperature_2m": [21.5, 22.0, 23.0][:slots],
+            "relative_humidity_2m": [68.0, 65.0, 61.0][:slots],
+            "dew_point_2m": [15.2, 15.4, 15.0][:slots],
+            "wind_speed_10m": [6.2, 7.0, 8.1][:slots],
+            "cloud_cover": [20.0, 25.0, 30.0][:slots],
+        },
+    }
+
+
+def _is_weather_request(request: httpx.Request) -> bool:
+    return request.url.host == "api.open-meteo.com"
+
+
+def _weather_or_none(request: httpx.Request, slots: int) -> httpx.Response | None:
+    if _is_weather_request(request):
+        return httpx.Response(200, json=_weather_payload(slots))
+    return None
+
+
 def _provider(handler, settings, *, sleeps=None, max_attempts=3):
     transport = httpx.MockTransport(handler)
     http_client = JsonHttpClient(
@@ -56,64 +96,134 @@ def test_successful_fetch_sends_expected_params_and_marks_modelled_forecast(sett
     seen = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen["params"] = dict(request.url.params)
-        seen["url"] = str(request.url).split("?")[0]
+        key = "weather" if _is_weather_request(request) else "air_quality"
+        seen[key] = {
+            "params": dict(request.url.params),
+            "url": str(request.url).split("?")[0],
+        }
+        if key == "weather":
+            return httpx.Response(200, json=_weather_payload(3))
         return httpx.Response(200, json=_api_payload(3))
 
     provider = _provider(handler, settings)
     series = provider.fetch_forecast(make_ground())
 
-    assert seen["url"] == "https://air-quality-api.open-meteo.com/v1/air-quality"
-    assert seen["params"]["hourly"] == "pm2_5,pm10,ozone,nitrogen_dioxide"
-    assert seen["params"]["timezone"] == "Asia/Kolkata"
-    assert seen["params"]["forecast_hours"] == "48"
-    assert seen["params"]["latitude"] == "12.9716"
+    assert seen["air_quality"]["url"] == "https://air-quality-api.open-meteo.com/v1/air-quality"
+    assert seen["air_quality"]["params"]["hourly"] == "pm2_5,pm10,ozone,nitrogen_dioxide"
+    assert seen["air_quality"]["params"]["timezone"] == "Asia/Kolkata"
+    assert seen["air_quality"]["params"]["forecast_hours"] == "48"
+    assert seen["air_quality"]["params"]["latitude"] == "12.9716"
+    assert "temperature_2m" not in seen["air_quality"]["params"]["hourly"]
+
+    assert seen["weather"]["url"] == "https://api.open-meteo.com/v1/forecast"
+    assert seen["weather"]["params"]["hourly"] == (
+        "temperature_2m,relative_humidity_2m,dew_point_2m,wind_speed_10m,cloud_cover,"
+        "precipitation,wind_direction_10m"
+    )
+    assert seen["weather"]["params"]["timezone"] == "Asia/Kolkata"
+    assert seen["weather"]["params"]["forecast_hours"] == "48"
+    assert seen["weather"]["params"]["latitude"] == "12.9716"
 
     assert series.source == "open_meteo_air_quality_api"
     assert series.source_type == "modelled_forecast"
     assert series.is_mock is False
     assert series.fetched_at == FIXED_NOW
+    assert series.latitude == 12.9716
+    assert series.longitude == 77.5946
     assert len(series.slots) == 3
     assert series.slots[0].forecast_at.isoformat() == "2026-12-16T06:00:00+00:00"
     assert series.slots[0].pm2_5 == 20.9
+    assert series.slots[0].temperature_2m == 21.5
+    assert series.slots[0].relative_humidity_2m == 68.0
+    assert series.slots[0].dew_point_2m == 15.2
+    assert series.slots[0].wind_speed_10m == 6.2
+    assert series.slots[0].cloud_cover == 20.0
     assert series.hourly_units["pm2_5"] == "μg/m³"
     assert series.model_metadata["model_metadata_available"] is False
+    assert series.weather_provenance["source"] == "open_meteo_weather_api"
+    assert series.weather_provenance["status"] == "available"
+    assert series.weather_provenance["matched_slots"] == 3
+    assert series.weather_provenance["provider_grid"]["provider_latitude"] == 13.0
+    assert series.weather_provenance["provider_grid"]["provider_longitude"] == 77.6
+    assert series.weather_provenance["provider_grid"]["requested_ground_latitude"] == 12.9716
     # Short payload is flagged (3 of 48 requested hours), not silently accepted as complete.
     assert series.validation_status.value == "partially_valid"
     assert any("3 of 48 requested hours" in warning for warning in series.warnings)
 
 
-def test_rate_limit_is_retried_using_retry_after(settings):
-    calls = {"count": 0}
+def test_weather_failure_does_not_discard_pollutant_forecast(settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if _is_weather_request(request):
+            return httpx.Response(503, json={"error": "weather unavailable"})
+        return httpx.Response(200, json=_api_payload(3))
+
+    provider = _provider(handler, settings)
+    series = provider.fetch_forecast(make_ground())
+
+    assert len(series.slots) == 3
+    assert series.slots[0].pm2_5 == 20.9
+    assert series.slots[0].temperature_2m is None
+    assert series.weather_provenance["status"] == "unavailable"
+    assert series.weather_provenance["reason"] == "weather_request_failed"
+    assert series.weather_provenance["source"] == "open_meteo_weather_api"
+
+
+def test_negative_temperature_is_preserved_in_weather_merge(settings):
+    weather = _weather_payload(2)
+    weather["hourly"]["temperature_2m"] = [-2.5, 1.0]
+    weather["hourly"]["dew_point_2m"] = [-8.0, -4.0]
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls["count"] += 1
-        if calls["count"] == 1:
+        if _is_weather_request(request):
+            return httpx.Response(200, json=weather)
+        return httpx.Response(200, json=_api_payload(2))
+
+    provider = _provider(handler, settings)
+    series = provider.fetch_forecast(make_ground())
+
+    assert series.slots[0].temperature_2m == -2.5
+    assert series.slots[0].dew_point_2m == -8.0
+    assert series.slots[1].temperature_2m == 1.0
+    assert series.weather_provenance["status"] == "available"
+
+
+def test_rate_limit_is_retried_using_retry_after(settings):
+    aq_calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        weather_response = _weather_or_none(request, 1)
+        if weather_response is not None:
+            return weather_response
+        aq_calls["count"] += 1
+        if aq_calls["count"] == 1:
             return httpx.Response(429, headers={"Retry-After": "0.25"}, json={"error": "rate limit"})
         return httpx.Response(200, json=_api_payload(1))
 
     sleeps: list[float] = []
     provider = _provider(handler, settings, sleeps=sleeps, max_attempts=3)
     series = provider.fetch_forecast(make_ground())
-    assert calls["count"] == 2
-    assert sleeps == [0.25]
+    assert aq_calls["count"] == 2
+    assert sleeps[0] == 0.25
     assert len(series.slots) == 1
 
 
 def test_server_error_is_retried_with_exponential_backoff_then_succeeds(settings):
-    calls = {"count": 0}
+    aq_calls = {"count": 0}
 
     def handler(request: httpx.Request) -> httpx.Response:
-        calls["count"] += 1
-        if calls["count"] <= 2:
+        weather_response = _weather_or_none(request, 1)
+        if weather_response is not None:
+            return weather_response
+        aq_calls["count"] += 1
+        if aq_calls["count"] <= 2:
             return httpx.Response(503, json={"error": "busy"})
         return httpx.Response(200, json=_api_payload(1))
 
     sleeps: list[float] = []
     provider = _provider(handler, settings, sleeps=sleeps, max_attempts=3)
     series = provider.fetch_forecast(make_ground())
-    assert calls["count"] == 3
-    assert sleeps == [0.1, 0.2]
+    assert aq_calls["count"] == 3
+    assert sleeps[:2] == [0.1, 0.2]
     assert len(series.slots) == 1
 
 

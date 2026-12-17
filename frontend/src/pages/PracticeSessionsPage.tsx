@@ -4,7 +4,9 @@ import { Card, CardHeader } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
-import { Input } from "../components/ui/Input";
+import { Input, Textarea } from "../components/ui/Input";
+import { Select } from "../components/ui/Select";
+import { LoadingState } from "../components/ui/LoadingState";
 import {
   confirmPracticeSessionReplan,
   createPracticeSession,
@@ -530,9 +532,10 @@ export function PracticeSessionsPage() {
 
   if (groundsState.loading && sessionsState.loading) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" role="status" aria-live="polite">
+        <span className="sr-only">Loading practice sessions...</span>
         <h1 className="font-display text-3xl text-ink">Practice sessions</h1>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2" aria-hidden="true">
           {Array.from({ length: 2 }).map((_, index) => (
             <div key={index} className="h-32 animate-pulse rounded-lg border border-line bg-panel" />
           ))}
@@ -570,6 +573,7 @@ export function PracticeSessionsPage() {
       {groundsState.error && (
         <Card>
           <EmptyState
+            headingLevel={2}
             title="Unable to load grounds"
             description={groundsState.error.message}
             icon={<RefreshCw className="h-8 w-8" />}
@@ -593,11 +597,11 @@ export function PracticeSessionsPage() {
               <label htmlFor="session-ground" className="mb-1 block text-xs font-medium text-muted">
                 Ground
               </label>
-              <select
+              <Select
                 id="session-ground"
                 value={effectiveGroundId}
                 onChange={(event) => setGroundId(event.target.value)}
-                className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+                className="w-full"
                 disabled={grounds.length === 0}
               >
                 {grounds.length === 0 && <option value="">No grounds available</option>}
@@ -606,7 +610,7 @@ export function PracticeSessionsPage() {
                     {ground.ground_name} — {ground.city}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label htmlFor="session-date" className="mb-1 block text-xs font-medium text-muted">
@@ -639,35 +643,35 @@ export function PracticeSessionsPage() {
               <label htmlFor="session-duration" className="mb-1 block text-xs font-medium text-muted">
                 Duration
               </label>
-              <select
+              <Select
                 id="session-duration"
                 value={durationHours}
                 onChange={(event) => setDurationHours(Number(event.target.value))}
-                className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+                className="w-full"
               >
                 {[1, 2, 3, 4, 5, 6].map((hours) => (
                   <option key={hours} value={hours}>
                     {hours} {hours === 1 ? "hour" : "hours"}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label htmlFor="session-type" className="mb-1 block text-xs font-medium text-muted">
                 Practice type (optional)
               </label>
-              <select
+              <Select
                 id="session-type"
                 value={practiceType}
                 onChange={(event) => setPracticeType(event.target.value as PracticeType)}
-                className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+                className="w-full"
               >
                 {PRACTICE_TYPES.map((type) => (
                   <option key={type.value} value={type.value}>
                     {type.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -709,7 +713,7 @@ export function PracticeSessionsPage() {
           }
         />
         {recommendationsState.loading && (
-          <p className="text-sm text-muted">Loading recommended windows and forecast freshness...</p>
+          <LoadingState message="Loading recommended windows and forecast freshness..." />
         )}
         {recommendationsState.error && (
           <EmptyState
@@ -842,9 +846,7 @@ export function PracticeSessionsPage() {
             {actionError}
           </p>
         )}
-        {sessionsState.loading && (
-          <p className="text-sm text-muted">Loading your practice sessions...</p>
-        )}
+        {sessionsState.loading && <LoadingState message="Loading your practice sessions..." />}
         {sessionsState.error && (
           <EmptyState
             title="Unable to load your practice sessions"
@@ -916,8 +918,10 @@ export function PracticeSessionsPage() {
       </Card>
 
       {replan && (
+        <div role="region" aria-labelledby="replan-heading">
         <Card className="min-w-0">
           <CardHeader
+            titleId="replan-heading"
             title={`Replan session — ${replan.evaluation.ground_name}`}
             description="Your stored session has not been changed. Review the new evaluation, select an alternative, and explicitly confirm to apply it."
             action={
@@ -1017,14 +1021,13 @@ export function PracticeSessionsPage() {
                   <label htmlFor="replan-reason" className="mb-1 block text-xs font-medium text-muted">
                     Reason for replanning (optional)
                   </label>
-                  <textarea
+                  <Textarea
                     id="replan-reason"
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
                     maxLength={500}
                     rows={2}
                     placeholder="For example: the forecast shifted and the alternative window looks cleaner."
-                    className="w-full rounded-md border border-line bg-panel px-3 py-2 text-sm text-ink"
                   />
                 </div>
 
@@ -1054,6 +1057,7 @@ export function PracticeSessionsPage() {
             )}
           </div>
         </Card>
+        </div>
       )}
     </div>
   );

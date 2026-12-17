@@ -4,12 +4,21 @@ import { useSearchParams } from "react-router-dom";
 import { RefreshCw, Clock, BarChart3, Info } from "lucide-react";
 import { Card, CardHeader } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
+import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Input } from "../components/ui/Input";
+import { Select } from "../components/ui/Select";
+import { LoadingState } from "../components/ui/LoadingState";
 import { fetchGrounds, fetchPracticeWindows } from "../api";
+import { PracticeContextCard } from "../components/historical/PracticeContextCard";
 import { useAsync } from "../hooks/useAsync";
 import { formatNumber, formatDate, confidenceTone, confidenceLabel } from "../utils/format";
 import type { HourlySlotScore, PracticeWindowsResult } from "../types";
+
+function humanizeKey(key: string): string {
+  const spaced = key.replace(/_/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
 
 export function PracticeWindowsPage() {
   const [searchParams] = useSearchParams();
@@ -40,8 +49,11 @@ export function PracticeWindowsPage() {
     [effectiveSelectedId, hours, windowHours, limit]
   );
 
-  const pw: PracticeWindowsResult | null = pwState.data?.data ?? null;
-  const dataMode = pwState.data?.meta.data_mode ?? groundsState.data?.meta.data_mode;
+  const pw: PracticeWindowsResult | null =
+    !pwState.loading && !pwState.error && pwState.data?.data && pwState.data.data.ground_id === effectiveSelectedId
+      ? pwState.data.data
+      : null;
+  const dataMode = (pw ? pwState.data?.meta.data_mode : null) ?? groundsState.data?.meta.data_mode;
 
   const timeline = useMemo(() => {
     if (!pw) return [];
@@ -49,6 +61,11 @@ export function PracticeWindowsPage() {
       (a, b) => new Date(a.forecast_at).getTime() - new Date(b.forecast_at).getTime()
     );
   }, [pw]);
+
+  const lowConfidenceCount = useMemo(
+    () => timeline.filter((slot) => slot.is_low_confidence || slot.pollutants_missing.length > 0).length,
+    [timeline]
+  );
 
   const selectedSlot: HourlySlotScore | null =
     (selectedHour && pw?.hourly_ranking.find((s) => s.forecast_at === selectedHour)) || null;
@@ -60,9 +77,10 @@ export function PracticeWindowsPage() {
 
   if (groundsState.loading) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-6" role="status" aria-live="polite">
+        <span className="sr-only">Loading practice windows...</span>
         <h1 className="font-display text-3xl text-ink">Practice windows</h1>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2" aria-hidden="true">
           {Array.from({ length: 4 }).map((_, i) => (
             <div key={i} className="h-32 animate-pulse rounded-lg border border-line bg-panel" />
           ))}
@@ -75,10 +93,31 @@ export function PracticeWindowsPage() {
     return (
       <div className="space-y-6">
         <h1 className="font-display text-3xl text-ink">Practice windows</h1>
-        <EmptyState title="Unable to load grounds" description={groundsState.error.message} icon={<RefreshCw className="h-8 w-8" />} />
-        <button type="button" onClick={groundsState.reload} className="text-sm font-medium text-accent hover:underline">
-          Retry
-        </button>
+        <EmptyState
+          headingLevel={2}
+          title="Unable to load grounds"
+          description={groundsState.error.message}
+          icon={<RefreshCw className="h-8 w-8" aria-hidden="true" />}
+          action={
+            <Button type="button" variant="secondary" onClick={groundsState.reload}>
+              Retry grounds
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (grounds.length === 0) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-display text-3xl text-ink">Practice windows</h1>
+        <EmptyState
+          headingLevel={2}
+          title="No grounds registered yet"
+          description="Practice windows are ranked for a registered cricket ground. Register a ground before evaluating forecast windows."
+          icon={<Clock className="h-8 w-8" aria-hidden="true" />}
+        />
       </div>
     );
   }
@@ -99,17 +138,20 @@ export function PracticeWindowsPage() {
         <CardHeader title="Planning controls" description="Choose a ground and the forecast horizon to evaluate." />
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2">
-            <label className="text-xs font-medium uppercase tracking-wide text-muted">Ground</label>
+            <label htmlFor="pw-ground-search" className="block text-xs font-medium uppercase tracking-wide text-muted">
+              Ground
+            </label>
             <Input
+              id="pw-ground-search"
               value={groundQuery}
               onChange={(e) => setGroundQuery(e.target.value)}
-              placeholder="Search grounds"
+              placeholder="Search grounds by name, city, or id"
               aria-label="Search grounds"
             />
-            <select
+            <Select
               value={effectiveSelectedId}
               onChange={(e) => setSelectedId(e.target.value)}
-              className="h-10 w-full rounded-md border border-line bg-panel px-3 text-sm text-ink"
+              className="w-full"
               aria-label="Select ground"
             >
               {filteredGrounds.map((g) => (
@@ -117,101 +159,128 @@ export function PracticeWindowsPage() {
                   {g.ground_name} — {g.city}
                 </option>
               ))}
-            </select>
+            </Select>
             {filteredGrounds.length === 0 && <p className="text-xs text-muted">No grounds match.</p>}
           </div>
-          <div className="flex flex-wrap gap-3 text-sm">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted">Horizon</span>
-              <select
+          <div className="flex flex-wrap items-end gap-3 text-sm">
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pw-horizon" className="text-xs font-medium uppercase tracking-wide text-muted">
+                Horizon
+              </label>
+              <Select
+                id="pw-horizon"
                 value={hours}
                 onChange={(e) => handleHoursChange(Number(e.target.value))}
-                className="h-10 rounded-md border border-line bg-panel px-3"
                 aria-label="Forecast horizon"
               >
                 {[6, 12, 24, 48].map((h) => (
                   <option key={h} value={h}>{h} hours</option>
                 ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted">Window</span>
-              <select
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pw-window" className="text-xs font-medium uppercase tracking-wide text-muted">
+                Window
+              </label>
+              <Select
+                id="pw-window"
                 value={windowHours}
                 onChange={(e) => setWindowHours(Number(e.target.value))}
-                className="h-10 rounded-md border border-line bg-panel px-3"
                 aria-label="Window length"
               >
                 {[1, 2, 3, 4, 6].filter((h) => h <= hours).map((h) => (
                   <option key={h} value={h}>{h} hours</option>
                 ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted">Limit</span>
-              <select
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor="pw-limit" className="text-xs font-medium uppercase tracking-wide text-muted">
+                Limit
+              </label>
+              <Select
+                id="pw-limit"
                 value={limit}
                 onChange={(e) => setLimit(Number(e.target.value))}
-                className="h-10 rounded-md border border-line bg-panel px-3"
                 aria-label="Result limit"
               >
                 {[1, 3, 5, 10].map((n) => (
                   <option key={n} value={n}>{n}</option>
                 ))}
-              </select>
-            </label>
+              </Select>
+            </div>
             <div className="flex items-end">
-              <button
-                type="button"
-                onClick={pwState.reload}
-                className="h-10 rounded-md border border-line bg-panel px-3 text-sm text-ink hover:bg-surface"
-              >
+              <Button type="button" variant="secondary" onClick={pwState.reload}>
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
                 Refresh
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       </Card>
 
+      <PracticeContextCard groundId={effectiveSelectedId} horizonHours={hours} />
+
       {pwState.loading && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <div key={i} className="h-32 animate-pulse rounded-lg border border-line bg-panel" />
-          ))}
+        <div className="space-y-3">
+          <LoadingState message="Loading practice windows..." />
+          <div className="grid gap-4 md:grid-cols-2" aria-hidden="true">
+            {Array.from({ length: 3 }).map((_, i) => (
+              <div key={i} className="h-32 animate-pulse rounded-lg border border-line bg-panel" />
+            ))}
+          </div>
         </div>
       )}
       {pwState.error && (
-        <EmptyState title="Unable to load practice windows" description={pwState.error.message} icon={<RefreshCw className="h-8 w-8" />} />
+        <EmptyState
+          headingLevel={2}
+          title="Unable to load practice windows"
+          description={pwState.error.message}
+          icon={<RefreshCw className="h-8 w-8" aria-hidden="true" />}
+          action={
+            <Button type="button" variant="secondary" onClick={pwState.reload}>
+              Retry practice windows
+            </Button>
+          }
+        />
       )}
 
       {pw && (
         <>
           <Card className="min-w-0">
-            <CardHeader title="Suitability timeline" description="Chronological hourly forecast suitability for the selected horizon." />
+            <CardHeader title="Suitability timeline" description="Chronological hourly forecast suitability for the selected horizon (times in IST)." />
             {timeline.length > 0 ? (
               <>
                 <div className="overflow-x-auto">
-                  <div className="flex h-32 min-w-[320px] items-end gap-1" role="img" aria-label="Practice suitability timeline">
+                  <div
+                    className="flex h-32 items-end gap-1"
+                    style={{ minWidth: `${Math.max(320, timeline.length * 16)}px` }}
+                    role="group"
+                    aria-label={`Practice suitability timeline: ${timeline.length} of ${pw.horizon_hours} hourly slots shown, ${lowConfidenceCount} low-confidence or incomplete. Select a bar for hourly details.`}
+                  >
                     {timeline.map((slot) => {
                       const isSelected = selectedHour === slot.forecast_at;
                       const hasMissing = slot.pollutants_missing.length > 0;
                       const lowConfidence = slot.is_low_confidence;
                       const value = slot.score;
                       const height = `${Math.max(2, (value / 100) * 100)}%`;
-                      const barClass = lowConfidence
-                        ? "bg-warn"
-                        : hasMissing
-                        ? "bg-warn/70"
-                        : "bg-accent";
+                      const flagged = lowConfidence || hasMissing;
+                      const barClass = flagged ? "timeline-warn" : "bg-accent";
+                      const statusNote = [
+                        lowConfidence ? "low confidence" : "",
+                        hasMissing ? `missing pollutants: ${slot.pollutants_missing.join(", ")}` : "",
+                      ]
+                        .filter(Boolean)
+                        .join("; ");
                       return (
                         <button
                           key={slot.forecast_at}
                           type="button"
                           onClick={() => setSelectedHour(isSelected ? null : slot.forecast_at)}
-                          className={`flex-1 rounded-t-sm transition ${barClass} ${isSelected ? "ring-2 ring-ink" : ""}`}
+                          className={`flex-1 rounded-t-sm transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${barClass} ${isSelected ? "ring-2 ring-ink" : ""}`}
                           style={{ height }}
-                          title={`${formatDate(slot.forecast_at)}: ${value.toFixed(1)}/100${hasMissing ? " (missing pollutants)" : ""}`}
-                          aria-label={`${formatDate(slot.forecast_at)} suitability ${value.toFixed(1)} out of 100`}
+                          title={`${formatDate(slot.forecast_at)}: ${value.toFixed(1)}/100${flagged ? ` (${statusNote})` : ""}`}
+                          aria-pressed={isSelected}
+                          aria-label={`${formatDate(slot.forecast_at)} suitability ${value.toFixed(1)} out of 100${flagged ? `, ${statusNote}` : ""}`}
                         />
                       );
                     })}
@@ -225,11 +294,15 @@ export function PracticeWindowsPage() {
                   Coverage: {timeline.length} of {pw.horizon_hours} hourly slots. Missing or unavailable hours are not shown as zero.
                 </p>
                 <div className="mt-3 flex flex-wrap gap-3 text-xs text-muted">
-                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-accent" /> Available</span>
-                  <span className="flex items-center gap-1"><span className="h-3 w-3 rounded-sm bg-warn" /> Low confidence or missing pollutants</span>
+                  <span className="flex items-center gap-1">
+                    <span className="h-3 w-3 rounded-sm bg-accent" aria-hidden="true" /> Available
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="h-3 w-3 rounded-sm timeline-warn" aria-hidden="true" /> Low confidence or missing pollutants (striped)
+                  </span>
                 </div>
                 {selectedSlot && (
-                  <div className="mt-4 rounded-md border border-line bg-surface p-3 text-sm">
+                  <div className="mt-4 rounded-md border border-line bg-surface p-3 text-sm" role="region" aria-label="Selected hour details">
                     <p className="font-medium text-ink">{formatDate(selectedSlot.forecast_at)}</p>
                     <dl className="mt-2 grid gap-2 sm:grid-cols-2 text-xs">
                       <div>
@@ -261,7 +334,7 @@ export function PracticeWindowsPage() {
                 )}
               </>
             ) : (
-              <EmptyState title="No hourly data" description="No usable hourly forecast slots were returned." icon={<BarChart3 className="h-8 w-8" />} />
+              <EmptyState title="No hourly data" description="No usable hourly forecast slots were returned." icon={<BarChart3 className="h-8 w-8" aria-hidden="true" />} />
             )}
           </Card>
 
@@ -274,7 +347,7 @@ export function PracticeWindowsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-medium uppercase tracking-wide text-accent">Best window</p>
                       <Badge tone={confidenceTone(pw.best_windows[0].confidence.confidence_level)}>
-                        {pw.best_windows[0].confidence.confidence_level}
+                        Confidence: {confidenceLabel(pw.best_windows[0].confidence.confidence_level)}
                       </Badge>
                     </div>
                     <p className="mt-2 text-lg font-semibold text-ink">
@@ -311,7 +384,7 @@ export function PracticeWindowsPage() {
                 <EmptyState
                   title="No practice window available"
                   description={pw.explanation}
-                  icon={<Clock className="h-8 w-8" />}
+                  icon={<Clock className="h-8 w-8" aria-hidden="true" />}
                 />
               )}
             </Card>
@@ -350,12 +423,12 @@ export function PracticeWindowsPage() {
                 <p className="text-sm font-medium text-ink">
                   {confidenceLabel(pw.confidence.confidence_level)} ({formatNumber(pw.confidence.confidence_score)}/100)
                 </p>
-                <p className="mt-1 text-xs text-muted">Data source: {pw.confidence.data_source || "—"}</p>
-                <p className="mt-1 text-xs text-muted">Sources: {pw.confidence.sources.join(", ") || "—"}</p>
+                <p className="mt-1 break-anywhere text-xs text-muted">Data source: {pw.confidence.data_source || "—"}</p>
+                <p className="mt-1 break-anywhere text-xs text-muted">Sources: {pw.confidence.sources.join(", ") || "—"}</p>
                 <p className="mt-1 text-xs text-muted">Last updated: {formatDate(pw.confidence.last_updated)}</p>
                 <p className="mt-1 text-xs text-muted">Station distance: {pw.confidence.station_distance_km != null ? `${formatNumber(pw.confidence.station_distance_km)} km` : "not applicable (forecast-only)"}</p>
                 <p className="mt-3 text-xs text-muted">
-                  Confidence is generated by the backend from forecast coverage, completeness, freshness, and source reliability. Observed CPCB readings are not used for these windows, so the result is forecast-only.
+                  Confidence is generated by the backend from forecast coverage, completeness, freshness, and source reliability. Observed CPCB readings are not used for these windows, so the result is forecast-only. Confidence is a heuristic indicator, not a statistical probability.
                 </p>
               </div>
               <div>
@@ -365,8 +438,8 @@ export function PracticeWindowsPage() {
                     <dl className="mt-2 space-y-1 text-xs">
                       {Object.entries(pw.confidence.factors).map(([key, value]) => (
                         <div key={key} className="flex justify-between gap-2">
-                          <dt className="text-muted">{key}</dt>
-                          <dd className="text-ink">{value === null ? "—" : formatNumber(value)}</dd>
+                          <dt className="text-muted">{humanizeKey(key)}</dt>
+                          <dd className="tabular text-ink">{value === null ? "—" : formatNumber(value)}</dd>
                         </div>
                       ))}
                     </dl>

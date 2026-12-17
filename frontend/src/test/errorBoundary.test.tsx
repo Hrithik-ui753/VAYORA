@@ -34,6 +34,7 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>
     );
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Something went wrong");
     expect(screen.getByRole("link", { name: "Go to dashboard" })).toHaveAttribute("href", "/dashboard");
     expect(screen.queryByText("boom")).not.toBeInTheDocument();
     expect(screen.queryByText(/ConditionalThrower/)).not.toBeInTheDocument();

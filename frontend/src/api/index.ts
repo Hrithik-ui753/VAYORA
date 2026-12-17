@@ -8,6 +8,9 @@ import type {
   Ground,
   GroundComparisonResult,
   HealthResult,
+  HistoricalConditionsResponse,
+  MicroclimateComparisonResult,
+  MicroclimateResponse,
   NotificationSubscription,
   NotificationSubscriptionRequest,
   PracticeSession,
@@ -40,6 +43,29 @@ export async function fetchCompare(groundIds: string[]) {
 
 export async function fetchAirQuality(groundId: string, hours = 24) {
   return apiRequest<AirQualityResponse>(`/air-quality/${encodeURIComponent(groundId)}?hours=${hours}`);
+}
+
+export async function fetchMicroclimate(groundId: string, hours = 48) {
+  return apiRequest<MicroclimateResponse>(
+    `/microclimate/${encodeURIComponent(groundId)}?hours=${hours}`
+  );
+}
+
+export async function fetchMicroclimateCompare(groundIds: string[], hours = 48) {
+  const params = new URLSearchParams({
+    ground_ids: groundIds.join(","),
+    hours: String(hours),
+  });
+  return apiRequest<MicroclimateComparisonResult>(`/microclimate/compare?${params.toString()}`);
+}
+
+export async function fetchHistoricalConditions(groundId: string, practiceHorizonHours = 24) {
+  const params = new URLSearchParams({
+    practice_horizon_hours: String(practiceHorizonHours),
+  });
+  return apiRequest<HistoricalConditionsResponse>(
+    `/historical-conditions/${encodeURIComponent(groundId)}?${params.toString()}`
+  );
 }
 
 export async function fetchPracticeWindows(

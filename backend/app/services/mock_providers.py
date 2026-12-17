@@ -11,7 +11,14 @@ from datetime import datetime, timedelta
 from typing import Callable
 
 from app.config import Settings
-from app.models.air_quality import ForecastSeries, ObservedAQIRecord, ValidationStatus
+from app.models.air_quality import (
+    ALL_WEATHER_FIELDS,
+    WEATHER_FIELDS,
+    WEATHER_UNITS,
+    ForecastSeries,
+    ObservedAQIRecord,
+    ValidationStatus,
+)
 from app.models.ground import Ground
 from app.services.data_validator import DataValidator
 from app.services.http_client import ProviderError
@@ -22,10 +29,22 @@ logger = get_logger(__name__)
 
 MOCK_FORECAST_SOURCE = "mock_open_meteo_synthetic"
 MOCK_OBSERVED_SOURCE = "mock_cpcb_synthetic"
+# Coarse grid (~0.5 degree) used only so nearby grounds share regional weather.
+WEATHER_GRID_CELL_DEGREES = 0.5
 
 
 def _seed_number(text: str) -> int:
     return int(hashlib.sha256(text.encode("utf-8")).hexdigest()[:8], 16)
+
+
+def weather_grid_cell(latitude: float, longitude: float) -> tuple[float, float, str]:
+    """Return provider cell center and deterministic key for shared regional weather."""
+    lat_index = math.floor(latitude / WEATHER_GRID_CELL_DEGREES)
+    lon_index = math.floor(longitude / WEATHER_GRID_CELL_DEGREES)
+    center_lat = (lat_index + 0.5) * WEATHER_GRID_CELL_DEGREES
+    center_lon = (lon_index + 0.5) * WEATHER_GRID_CELL_DEGREES
+    key = f"grid_{center_lat:.3f}_{center_lon:.3f}"
+    return round(center_lat, 4), round(center_lon, 4), key
 
 
 class MockForecastProvider:
@@ -65,6 +84,17 @@ class MockForecastProvider:
         pm10: list[float] = []
         ozone: list[float] = []
         no2: list[float] = []
+        temperatures: list[float] = []
+        humidities: list[float] = []
+        dew_points: list[float] = []
+        wind_speeds: list[float] = []
+        cloud_covers: list[float] = []
+        precipitations: list[float] = []
+        wind_directions: list[float] = []
+        provider_lat, provider_lon, grid_key = weather_grid_cell(ground.latitude, ground.longitude)
+        weather_seed = _seed_number(grid_key)
+        weather_base_temp = 22.0 + (weather_seed % 9)
+        weather_base_humidity = 52.0 + ((weather_seed // 7) % 26)
         ist_offset = timedelta(hours=5, minutes=30)
 
         for index in range(hours):
@@ -84,13 +114,37 @@ class MockForecastProvider:
             ozone.append(round(max(5.0, base_ozone * (1.0 + 0.50 * afternoon_ozone + day_variation * 0.5)), 2))
             no2.append(round(max(2.0, base_no2 * (1.0 + 0.55 * traffic_peak + 0.30 * evening_peak + day_variation)), 2))
 
+            # Regional weather depends only on the provider grid cell and time, never on ground_id.
+            diurnal_temp = 4.5 * math.sin((hour_of_day - 9.0) / 24.0 * 2.0 * math.pi)
+            temperature = round(weather_base_temp + diurnal_temp + ((weather_seed // 13) % 3 - 1) * 0.4, 2)
+            humidity_wave = 12.0 * math.sin((hour_of_day - 3.0) / 24.0 * 2.0 * math.pi)
+            humidity = round(min(98.0, max(25.0, weather_base_humidity - humidity_wave * 0.6)), 2)
+            # Magnus approximation for dew point; only used to keep mock fields coherent.
+            gamma = (17.62 * temperature) / (243.12 + temperature) + math.log(humidity / 100.0)
+            dew_point = round((243.12 * gamma) / (17.62 - gamma), 2)
+            wind = round(max(0.5, 7.0 + ((weather_seed // 17) % 6) + 2.0 * math.sin((index + 2) / 5.0)), 2)
+            cloud = round(min(100.0, max(0.0, 35.0 + ((weather_seed // 23) % 30) + 25.0 * math.sin((index + 4) / 8.0))), 2)
+            # Deterministic synthetic rainfall and wind direction, shared by grid cell.
+            rain_phase = (weather_seed % 11) / 11.0
+            rain_wave = max(0.0, math.sin((index / 6.0) + rain_phase * 2.0 * math.pi))
+            precipitation = round(rain_wave * (1.5 + (weather_seed % 4) * 0.8), 2)
+            wind_direction = round((weather_seed % 360 + index * 11.0) % 360.0, 2)
+            temperatures.append(temperature)
+            humidities.append(humidity)
+            dew_points.append(dew_point)
+            wind_speeds.append(wind)
+            cloud_covers.append(cloud)
+            precipitations.append(precipitation)
+            wind_directions.append(wind_direction)
+
         payload = {
-            "latitude": ground.latitude,
-            "longitude": ground.longitude,
+            "latitude": provider_lat,
+            "longitude": provider_lon,
             "generationtime_ms": 0.0,
             "utc_offset_seconds": 19800,
             "timezone": self.settings.default_timezone,
             "timezone_abbreviation": "IST",
+            "elevation": None,
             "model": "synthetic-mock-v1",
             "hourly_units": {
                 "time": "iso8601",
@@ -98,6 +152,7 @@ class MockForecastProvider:
                 "pm10": "µg/m³",
                 "ozone": "µg/m³",
                 "nitrogen_dioxide": "µg/m³",
+                **{field: WEATHER_UNITS[field] for field in ALL_WEATHER_FIELDS},
             },
             "hourly": {
                 "time": times,
@@ -105,6 +160,13 @@ class MockForecastProvider:
                 "pm10": pm10,
                 "ozone": ozone,
                 "nitrogen_dioxide": no2,
+                "temperature_2m": temperatures,
+                "relative_humidity_2m": humidities,
+                "dew_point_2m": dew_points,
+                "wind_speed_10m": wind_speeds,
+                "cloud_cover": cloud_covers,
+                "precipitation": precipitations,
+                "wind_direction_10m": wind_directions,
             },
         }
         series = self.validator.validate_forecast_payload(
@@ -118,6 +180,19 @@ class MockForecastProvider:
             is_mock=True,
             requested_hours=hours,
             max_slots=hours,
+            weather_provenance={
+                "source": MOCK_FORECAST_SOURCE,
+                "source_type": "synthetic_forecast",
+                "is_mock": True,
+                "status": "available",
+                "grid_cell_key": grid_key,
+                "weather_generated_from": "provider_grid_cell",
+                "shared_across_grounds_same_cell": True,
+                "note": (
+                    "Synthetic regional weather is identical for grounds in the same "
+                    "provider grid cell. It is not a ground-level measurement."
+                ),
+            },
         )
         logger.info(
             "mock_forecast_generated",
@@ -126,6 +201,7 @@ class MockForecastProvider:
                 "ground_id": ground.ground_id,
                 "slot_count": len(series.slots),
                 "is_mock": True,
+                "weather_grid_cell": grid_key,
             },
         )
         return series

@@ -16,6 +16,7 @@ vi.mock("../auth/cognito", () => ({
 vi.mock("../auth/config", () => ({
   getCognitoConfig: () => null,
   isAuthConfigured: () => false,
+  isAuthRequired: () => false,
 }));
 
 function AuthConsumer() {

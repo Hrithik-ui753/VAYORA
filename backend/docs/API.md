@@ -78,6 +78,7 @@ All ground times are returned in UTC (ISO-8601 with `Z`). The API applies the
 | GET | `/grounds/compare?ground_ids=a,b` | Compare 2–10 grounds by Ground Intelligence Score |
 | GET | `/grounds/{ground_id}` | Get one ground |
 | GET | `/air-quality/{ground_id}?hours=48` | Observed AQI section + hourly forecast section |
+| GET | `/historical-conditions/{ground_id}?practice_horizon_hours=24` | Historical weather, cumulative air quality, dew and heat intelligence |
 | GET | `/practice-windows/{ground_id}` | Ranked hours and contiguous practice windows |
 | GET | `/recommendations?city=Bengaluru` | City ranking with best windows |
 | POST | `/notifications/subscribe` | Save notification preferences for a ground |
@@ -183,6 +184,48 @@ Scoring notes:
 Status values: `valid`, `partially_valid`, `invalid`, `stale`, `unavailable`.
 Forecast values are modelled estimates, never labelled as measured readings.
 Mock data sets `is_mock=true` and adds a warning. Missing values are `null`.
+
+### GET /historical-conditions/{ground_id}?practice_horizon_hours=24
+
+- `practice_horizon_hours`: 1–48, default 24. Sets the current-forecast dew
+  screening horizon and the expected practice-period forecast horizon.
+- Returns `404 GROUND_NOT_FOUND` for an unknown ground and `422 VALIDATION_ERROR`
+  for invalid ids or parameters.
+- Response `data`:
+  - `ground`, `generated_at`, `windows` (`24h`, `3d`, `7d`, `14d`, `30d`),
+    `practice_horizon_hours`
+  - `historical_data`: per-window coverage, missing intervals, sources,
+    timestamps, freshness and separate sections for observed CPCB AQI,
+    historical forecast snapshots and historical forecast weather. Includes
+    `time_alignment` with the stored slot minute/second offset.
+  - `air_quality_trend`: current observed CPCB AQI and sub-indices; 24h/7d
+    observed AQI/sub-index trends; 24h/7d modelled forecast PM2.5/PM10 trends;
+    recent rainfall and wind/cloud summaries; possible wind transport direction;
+    persistent runs; sudden changes; `direction` (`improving`, `deteriorating`,
+    `stable`, `mixed`, `insufficient_data`); causal disclaimer.
+  - `dew_and_ground_moisture`: separate
+    `regional_atmospheric_dew_potential` (with current conditions, previous local
+    night, recent rainfall and wind/cloud history),
+    `ground_specific_dew_susceptibility` (with reported irrigation and ground
+    characteristics) and `actual_ground_moisture` (measurement status only).
+  - `heat_persistence`: current conditions, previous-24h extremes, 3d/7d
+    temperature trends, consecutive hot days/nights, forecast conditions,
+    expected practice-period summary, ground exposure/surface metadata,
+    confidence, and `official_heat_index: null` (no official heat index is
+    calculated).
+  - `cricket_practice_impact`: separate `batting`, `bowling`, `fielding` and
+    `general_practice` assessments with unique signals combined by maximum
+    severity, experimental flags and non-medical/non-safety limitations.
+  - `data_quality`, `provenance` and `notes`.
+
+Rules: forecast snapshots are deduplicated to the latest run issued at or before
+each target hour; windows are half-open `[now - days, now)` aligned to the
+stored slot offset; missing values stay `null` and are never zero-filled; partial
+rainfall totals are marked `complete: false`; observed CPCB AQI is never mixed
+with modelled forecast concentrations or converted to US AQI; regional weather is
+not adjusted per ground; trend, dew, heat and practice assessments are
+`experimental_heuristic` until validated. Optional forecast weather fields
+`precipitation` (mm) and `wind_direction_10m` (°) are stored when supplied.
 
 ### GET /practice-windows/{ground_id}
 

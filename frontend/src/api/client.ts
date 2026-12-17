@@ -65,6 +65,13 @@ export function setTokenGetter(getter: () => string | null): void {
   tokenGetter = getter;
 }
 
+// Unauthorized handler is injected by the auth module so an expired/invalid
+// session can clear in-memory state and return the user to sign-in safely.
+let unauthorizedHandler: (() => void) | null = null;
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 export interface RequestOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
@@ -151,6 +158,13 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
 
   if (!response.ok) {
+    if (response.status === 401) {
+      try {
+        unauthorizedHandler?.();
+      } catch {
+        // Never let auth cleanup mask the API error returned to the caller.
+      }
+    }
     const bodyErr = (parsed as ApiErrorBody | null) ?? null;
     throw new ApiClientError({
       code: bodyErr?.error?.code ?? `HTTP_${response.status}`,

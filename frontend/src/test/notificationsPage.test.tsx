@@ -14,7 +14,7 @@ vi.mock("../api", () => ({
   unsubscribeNotifications: vi.fn(),
 }));
 
-vi.mock("../auth/config", () => ({ getCognitoConfig: () => null, isAuthConfigured: () => false }));
+vi.mock("../auth/config", () => ({ getCognitoConfig: () => null, isAuthConfigured: () => false, isAuthRequired: () => false }));
 vi.mock("../auth/cognito", () => ({ clearTokens: vi.fn(), getAccessToken: () => null, signIn: vi.fn() }));
 
 function renderPage() {
@@ -93,6 +93,23 @@ describe("NotificationsPage", () => {
     await waitFor(() => expect(screen.getByText("Enter a valid email address.")).toBeInTheDocument());
   });
 
+  it("marks email and threshold as required with autocomplete and role=alert validation", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    const email = screen.getByLabelText(/email/i);
+    const threshold = screen.getByLabelText(/score-change threshold/i);
+    expect(email).toHaveAttribute("autocomplete", "email");
+    expect(email).toBeRequired();
+    expect(threshold).toBeRequired();
+    await user.type(email, "bad");
+    submitForm();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid email address.")
+    );
+    expect(email).toHaveAttribute("aria-invalid", "true");
+  });
+
   it("shows threshold validation", async () => {
     const user = userEvent.setup();
     renderPage();
@@ -113,6 +130,8 @@ describe("NotificationsPage", () => {
     await user.type(screen.getByLabelText(/email/i), "user@example.com");
     submitForm();
     await waitFor(() => expect(screen.getByText("Accepted")).toBeInTheDocument());
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Subscription request accepted and saved.");
     expect(screen.getByText("Delivery registration created; recipient confirmation is still required")).toBeInTheDocument();
     expect(screen.getByText("Not confirmed by this response")).toBeInTheDocument();
   });
@@ -139,6 +158,10 @@ describe("NotificationsPage", () => {
     await waitFor(() =>
       expect(screen.getByText("Authentication required. Sign in to manage notifications.")).toBeInTheDocument()
     );
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Authentication required. Sign in to manage notifications."
+    );
+    expect(screen.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", "/login");
   });
 
   it("explains pending confirmation state", async () => {

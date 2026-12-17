@@ -13,8 +13,10 @@ from app.services.confidence_engine import ConfidenceEngine
 from app.services.cpcb_provider import CPCBOGDProvider
 from app.services.data_validator import DataValidator
 from app.services.ground_service import GroundService
+from app.services.historical_conditions_service import HistoricalConditionsService
 from app.services.ingestion_service import IngestionService
 from app.services.intelligence_service import IntelligenceService
+from app.services.microclimate_service import MicroclimateService
 from app.services.mock_providers import MockForecastProvider, MockObservedProvider
 from app.services.notification_service import (
     LoggingPublisher,
@@ -101,6 +103,17 @@ class Container:
             self.ranking_engine,
             self.window_engine,
             validator=self.validator,
+            now_fn=now_fn,
+        )
+        self.microclimate_service = MicroclimateService(
+            self.repository,
+            settings,
+            now_fn=now_fn,
+        )
+        self.historical_conditions_service = HistoricalConditionsService(
+            self.repository,
+            settings,
+            microclimate_service=self.microclimate_service,
             now_fn=now_fn,
         )
         self.notification_service = NotificationService(

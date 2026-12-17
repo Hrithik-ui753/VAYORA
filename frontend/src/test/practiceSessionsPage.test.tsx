@@ -26,7 +26,7 @@ vi.mock("../api", () => ({
   confirmPracticeSessionReplan: vi.fn(),
 }));
 
-vi.mock("../auth/config", () => ({ getCognitoConfig: () => null, isAuthConfigured: () => false }));
+vi.mock("../auth/config", () => ({ getCognitoConfig: () => null, isAuthConfigured: () => false, isAuthRequired: () => false }));
 vi.mock("../auth/cognito", () => ({ clearTokens: vi.fn(), getAccessToken: () => null, signIn: vi.fn() }));
 
 function makeFreshness(overrides: Partial<ForecastFreshness> = {}): ForecastFreshness {
@@ -405,6 +405,9 @@ describe("PracticeSessionsPage", () => {
     await waitFor(() =>
       expect(screen.getByText("Replan session — Alpha Ground")).toBeInTheDocument()
     );
+    expect(
+      screen.getByRole("region", { name: "Replan session — Alpha Ground" })
+    ).toBeInTheDocument();
     expect(api.evaluatePracticeSessionReplan).toHaveBeenCalledWith("ps_1111111111111111");
     expect(
       screen.getByText(/Your stored session has not been changed/)

@@ -63,6 +63,9 @@ class Settings(BaseSettings):
 
     # Open-Meteo forecast provider
     open_meteo_base_url: str = "https://air-quality-api.open-meteo.com/v1/air-quality"
+    # Separate regional weather forecast endpoint. The Air Quality API does not
+    # expose weather variables; weather stays optional on the same series.
+    open_meteo_weather_base_url: str = "https://api.open-meteo.com/v1/forecast"
     open_meteo_timeout_seconds: float = Field(default=10.0, gt=0)
     http_max_attempts: int = Field(default=3, ge=1, le=8)
     http_backoff_base_seconds: float = Field(default=0.5, ge=0)

@@ -137,17 +137,7 @@ def create_ground(request: Request, payload: GroundCreate):
 
 
 # This route must stay before /grounds/{ground_id}.
-@router.get("/grounds/compare", tags=["intelligence"], summary="Compare grounds by Ground Intelligence Score")
-def compare_grounds(
-    request: Request,
-    ground_ids: str = Query(
-        ...,
-        max_length=1000,
-        description="Comma-separated ground ids. At least two unique ids are required.",
-        examples=["sample-ground-blr-1,sample-ground-blr-2"],
-    ),
-):
-    container = _container(request)
+def _resolve_compare_grounds(container, ground_ids: str):
     ids = _parse_ground_ids(ground_ids)
     invalid_ids = [item for item in ids if not GROUND_ID_PATTERN.match(item)]
     if invalid_ids:
@@ -168,7 +158,21 @@ def compare_grounds(
             details={"count": len(ids), "max": container.settings.max_compare_grounds},
             code="TOO_MANY_GROUNDS",
         )
-    grounds = container.ground_service.require_grounds(ids)
+    return container.ground_service.require_grounds(ids)
+
+
+@router.get("/grounds/compare", tags=["intelligence"], summary="Compare grounds by Ground Intelligence Score")
+def compare_grounds(
+    request: Request,
+    ground_ids: str = Query(
+        ...,
+        max_length=1000,
+        description="Comma-separated ground ids. At least two unique ids are required.",
+        examples=["sample-ground-blr-1,sample-ground-blr-2"],
+    ),
+):
+    container = _container(request)
+    grounds = _resolve_compare_grounds(container, ground_ids)
     result = container.intelligence_service.compare_grounds(grounds)
     return success_response(request, result.model_dump(mode="json"))
 
@@ -230,6 +234,29 @@ def get_air_quality_history(
     return success_response(request, data)
 
 
+@router.get(
+    "/historical-conditions/{ground_id}",
+    tags=["intelligence"],
+    summary="Historical weather, cumulative air quality, dew and heat intelligence for a ground",
+)
+def get_historical_conditions(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    practice_horizon_hours: int = Query(
+        default=24,
+        ge=1,
+        le=48,
+        description="Forecast horizon in hours for expected practice-period conditions",
+    ),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    data = container.historical_conditions_service.assess_ground(
+        ground, practice_horizon_hours=practice_horizon_hours
+    )
+    return success_response(request, data)
+
+
 @router.get("/air-quality/{ground_id}", tags=["air-quality"], summary="Observed AQI and hourly forecast for a ground")
 def get_air_quality(
     request: Request,
@@ -239,6 +266,43 @@ def get_air_quality(
     container = _container(request)
     ground = container.ground_service.get_ground(ground_id)
     data = container.intelligence_service.get_air_quality(ground, hours=hours)
+    return success_response(request, data)
+
+
+@router.get(
+    "/microclimate/compare",
+    tags=["microclimate"],
+    summary="Compare qualitative regional dew potential and ground dew susceptibility",
+)
+def compare_microclimate(
+    request: Request,
+    ground_ids: str = Query(
+        ...,
+        max_length=1000,
+        description="Comma-separated ground ids. At least two unique ids are required.",
+        examples=["sample-ground-blr-1,sample-ground-blr-2"],
+    ),
+    hours: int = Query(default=48, ge=1, le=48, description="Screening horizon in hours, 1 to 48"),
+):
+    container = _container(request)
+    grounds = _resolve_compare_grounds(container, ground_ids)
+    result = container.microclimate_service.compare_grounds(grounds, hours=hours)
+    return success_response(request, result)
+
+
+@router.get(
+    "/microclimate/{ground_id}",
+    tags=["microclimate"],
+    summary="Qualitative regional dew potential, ground susceptibility and ground moisture status",
+)
+def get_microclimate(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    hours: int = Query(default=48, ge=1, le=48, description="Screening horizon in hours, 1 to 48"),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    data = container.microclimate_service.assess_ground(ground, hours=hours)
     return success_response(request, data)
 
 

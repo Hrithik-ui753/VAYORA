@@ -32,24 +32,27 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
     if (!this.state.hasError) return this.props.children;
 
     return (
-      <main className="flex min-h-screen items-center justify-center bg-slate-50 px-6">
-        <section className="max-w-md rounded-2xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-          <p className="text-sm font-semibold uppercase tracking-wide text-emerald-700">VAYORA</p>
-          <h1 className="mt-2 text-2xl font-semibold text-slate-900">Something went wrong</h1>
-          <p className="mt-3 text-sm text-slate-600">
+      <main className="flex min-h-screen items-center justify-center bg-surface px-6">
+        <section
+          role="alert"
+          className="max-w-md rounded-xl border border-line bg-panel p-8 text-center shadow-sm"
+        >
+          <p className="text-sm font-semibold uppercase tracking-wide text-accent">VAYORA</p>
+          <h1 className="mt-2 text-2xl font-semibold text-ink">Something went wrong</h1>
+          <p className="mt-3 text-sm text-muted">
             A page could not be displayed. Your data was not changed.
           </p>
           <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
             <button
               type="button"
               onClick={this.reset}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700"
+              className="rounded-lg border border-transparent bg-accent px-4 py-2 text-sm font-medium text-white hover:bg-ink-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               Try again
             </button>
             <a
               href="/dashboard"
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-line px-4 py-2 text-sm font-medium text-ink hover:bg-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             >
               Go to dashboard
             </a>

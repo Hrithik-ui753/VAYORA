@@ -1,3 +1,5 @@
+// Non-production synthetic fixture for layout/reference only.
+// Never import this module into operational pages: its values are synthetic.
 import type { Ground, GroundScore, CityRecommendationItem, PracticeWindow, Confidence } from "../types";
 
 export const DEMO_NOTE =
