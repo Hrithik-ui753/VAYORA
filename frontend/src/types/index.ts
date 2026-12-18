@@ -1313,3 +1313,133 @@ export interface HistoricalConditionsResponse {
   provenance: HistoricalProvenance;
   notes: string[];
 }
+
+// ------------------------------------------------------------------ nearby place discovery (Phase 6.3.5)
+export type PlaceProviderName = "none" | "overpass" | "overpass_osm";
+export type PlaceProviderStatus =
+  | "available"
+  | "no_results"
+  | "partial"
+  | "unavailable"
+  | "not_configured";
+export type PlaceClassification =
+  | "confirmed_cricket"
+  | "likely_cricket"
+  | "general_sports"
+  | "unverified";
+export type PlaceKind =
+  | "cricket_ground"
+  | "cricket_stadium"
+  | "cricket_academy"
+  | "cricket_practice_nets"
+  | "cricket_training_facility"
+  | "sports_complex"
+  | "athletic_field"
+  | "sports_club"
+  | "other";
+export type PlaceRegistrationStatus =
+  | "discovered_externally"
+  | "ground_details_verified"
+  | "registered_in_vayora";
+export type PlaceEnvironmentalStatus = "not_checked" | "available" | "unavailable";
+
+export interface PlaceProvider {
+  name: PlaceProviderName;
+  status: PlaceProviderStatus;
+  reason: string | null;
+  attribution: string;
+  warnings: string[];
+}
+
+export interface PlaceEnvironmentalIntelligence {
+  status: PlaceEnvironmentalStatus;
+  reason: string | null;
+  note: string;
+}
+
+export interface DiscoveredPlace {
+  place_id: string;
+  provider: string;
+  source_id: string;
+  osm_type?: "node" | "way" | "relation" | null;
+  osm_id?: string | null;
+  name: string;
+  latitude: number;
+  longitude: number;
+  address: string | null;
+  city: string | null;
+  district: string | null;
+  classification: PlaceClassification;
+  kind: PlaceKind;
+  classification_reasons: string[];
+  types: string[];
+  source_url: string | null;
+  attribution: string;
+  distance_km: number | null;
+  is_registered: boolean;
+  matched_ground_id: string | null;
+  registration_status: PlaceRegistrationStatus;
+  environmental_intelligence: PlaceEnvironmentalIntelligence;
+  limitations: string[];
+}
+
+export interface NearbyPlacesResult {
+  latitude: number;
+  longitude: number;
+  radius_km: number;
+  count: number;
+  provider: PlaceProvider;
+  search_terms: string[];
+  places: DiscoveredPlace[];
+  coverage_note: string;
+  notes: string[];
+}
+
+export interface PlaceEnvironmentStation {
+  station_id: string | null;
+  station_name: string;
+  distance_km: number | null;
+  city: string | null;
+}
+
+export interface PlaceEnvironmentObservation {
+  available: boolean;
+  record: object | null;
+  warnings: string[];
+  note: string;
+}
+
+export interface PlaceEnvironmentForecast {
+  available: boolean;
+  slot_count: number;
+  is_mock: boolean;
+  source: string | null;
+  fetched_at: string | null;
+  warnings: string[];
+}
+
+export interface PlaceEnvironmentResult {
+  latitude: number;
+  longitude: number;
+  status: "available" | "unavailable";
+  reason: string | null;
+  station: PlaceEnvironmentStation | null;
+  observed: PlaceEnvironmentObservation | null;
+  forecast: PlaceEnvironmentForecast | null;
+  note: string;
+}
+
+export type DiscoveryReportType = "incorrect_classification" | "missing_ground" | "other";
+
+export interface DiscoveryReportRequest {
+  provider: string;
+  place_id: string;
+  report_type: DiscoveryReportType;
+  details: string;
+}
+
+export interface DiscoveryReportResult {
+  accepted: true;
+  report_type: DiscoveryReportType;
+  note: string;
+}

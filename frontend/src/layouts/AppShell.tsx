@@ -23,6 +23,8 @@ const navItems = [
   { to: "/grounds", label: "Grounds", icon: Building2 },
   { to: "/compare", label: "Compare", icon: BarChart3 },
   { to: "/air-quality", label: "Air quality", icon: Cloud },
+  { to: "/environmental-coverage", label: "Coverage", icon: Cloud },
+  { to: "/forecast-accuracy", label: "Forecast accuracy", icon: BarChart3 },
   { to: "/practice-windows", label: "Practice windows", icon: Activity },
   { to: "/recommendations", label: "Recommendations", icon: Gauge },
   { to: "/practice-sessions", label: "Practice sessions", icon: CalendarClock },

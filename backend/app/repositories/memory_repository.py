@@ -15,6 +15,7 @@ from app.models.air_quality import (
     forecast_slot_records,
     forecast_snapshot_records,
 )
+from app.models.discovery import DiscoveredGround
 from app.models.ground import Ground, normalize_city
 from app.models.practice_session import PracticeSession
 from app.models.recommendation import NotificationSubscription
@@ -36,6 +37,7 @@ class InMemoryRepository(Repository):
         self._lock = RLock()
         self._now_fn = now_fn
         self._grounds: dict[str, Ground] = {}
+        self._discovered: dict[str, DiscoveredGround] = {}
         self._forecasts: dict[str, dict[datetime, ForecastSlotRecord]] = {}
         self._forecast_snapshots: dict[str, dict[str, ForecastSnapshotRecord]] = {}
         self._observed: dict[str, dict[datetime, ObservedAQIRecord]] = {}
@@ -63,6 +65,37 @@ class InMemoryRepository(Repository):
             city_key = normalize_city(city)
             items = [item for item in items if item.city == city_key]
         return sorted(items, key=lambda item: (item.city.lower(), item.ground_name.lower(), item.ground_id))
+
+    # ------------------------------------------------------------------ discovered grounds
+    def put_discovered_ground(self, record: DiscoveredGround, *, overwrite: bool = False) -> bool:
+        with self._lock:
+            if not overwrite and record.discovery_id in self._discovered:
+                return False
+            self._discovered[record.discovery_id] = record.model_copy(deep=True)
+            return True
+
+    def get_discovered_ground(self, discovery_id: str) -> DiscoveredGround | None:
+        with self._lock:
+            rec = self._discovered.get(discovery_id)
+            return rec.model_copy(deep=True) if rec is not None else None
+
+    def list_discovered_grounds(self, *, status: str | None = None, limit: int = 100) -> list[DiscoveredGround]:
+        with self._lock:
+            items = [r.model_copy(deep=True) for r in self._discovered.values()]
+        if status is not None:
+            items = [r for r in items if r.verification_status.value == status]
+        items.sort(key=lambda r: r.discovered_at, reverse=True)
+        return items[:limit]
+
+    def update_discovered_ground(self, record: DiscoveredGround, *, expected_version: int) -> bool:
+        with self._lock:
+            current = self._discovered.get(record.discovery_id)
+            if current is None or current.version != expected_version:
+                return False
+            self._discovered[record.discovery_id] = record.model_copy(
+                update={"version": expected_version + 1}, deep=True
+            )
+            return True
 
     # ------------------------------------------------------------------ forecasts
     def put_forecast_series(

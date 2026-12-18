@@ -436,6 +436,9 @@ def test_openapi_documentation_lists_all_required_endpoints(client):
         "/grounds",
         "/grounds/{ground_id}",
         "/grounds/compare",
+        "/places/nearby",
+        "/places/environment",
+        "/places/reports",
         "/air-quality/{ground_id}",
         "/practice-windows/{ground_id}",
         "/recommendations",
@@ -445,6 +448,9 @@ def test_openapi_documentation_lists_all_required_endpoints(client):
         assert path in paths, f"missing OpenAPI path {path}"
     assert "get" in paths["/health"]
     assert "post" in paths["/grounds"]
+    assert "get" in paths["/places/nearby"]
+    assert "get" in paths["/places/environment"]
+    assert "post" in paths["/places/reports"]
     assert "post" in paths["/notifications/subscribe"]
     assert "delete" in paths["/notifications/subscribe/{ground_id}"]
 

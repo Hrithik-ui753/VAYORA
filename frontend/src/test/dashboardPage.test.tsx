@@ -191,4 +191,54 @@ describe("DashboardPage", () => {
     expect(api.fetchRecommendations).not.toHaveBeenCalled();
     expect(screen.queryByText(/Bengaluru/)).not.toBeInTheDocument();
   });
+
+  it("marks the best practice opportunity as the labelled primary focus", async () => {
+    renderDashboard();
+    await waitFor(() => expect(screen.getByText("Best practice opportunity")).toBeInTheDocument());
+    const heading = screen.getByRole("heading", { name: "Best practice opportunity" });
+    const section = heading.closest("section")!;
+    expect(heading.id).toBe("best-practice-heading");
+    expect(section).toHaveAttribute("data-primary-focus", "best-practice-opportunity");
+    expect(section).toHaveAttribute("aria-labelledby", "best-practice-heading");
+    expect(screen.getByText("Primary focus")).toBeInTheDocument();
+  });
+
+  it("de-emphasises the KPI cards relative to the primary focus", async () => {
+    const { container } = renderDashboard();
+    await waitFor(() => expect(screen.getByText("Ground Intelligence Score")).toBeInTheDocument());
+    const grid = container.querySelector('[data-emphasis="secondary"]');
+    expect(grid).toBeInTheDocument();
+    expect(grid).toHaveAttribute("aria-label", "Secondary KPI summary");
+    const kpi = screen.getByText("Ground Intelligence Score").closest("div")!;
+    expect(kpi).not.toHaveClass("hover:border-accent/50");
+    expect(kpi).not.toHaveClass("focus-within:ring-2");
+    expect(container.querySelector('[data-primary-focus="best-practice-opportunity"]')).toBeInTheDocument();
+  });
+
+  it("keeps the environmental evidence lists and chart accessible names", async () => {
+    renderDashboard();
+    await waitFor(() =>
+      expect(screen.getByRole("list", { name: "Ground Intelligence Score values" })).toBeInTheDocument()
+    );
+    expect(screen.getByRole("list", { name: "Ground Intelligence Score values" })).toHaveTextContent(
+      "Alpha Ground: 78.0 out of 100"
+    );
+    expect(screen.getByRole("list", { name: "Hourly practice suitability values" })).toHaveTextContent(
+      "out of 100"
+    );
+    expect(
+      screen.getByRole("img", { name: /Bar chart comparing Ground Intelligence Scores for 1 grounds/ })
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: /Practice suitability timeline for Alpha Ground: 1 of 24 hourly slots/ })
+    ).toBeInTheDocument();
+  });
+
+  it("labels chart score units as /100", async () => {
+    renderDashboard();
+    await waitFor(() =>
+      expect(screen.getByText("Ground score unit: /100 · comparative planning indicator")).toBeInTheDocument()
+    );
+    expect(screen.getByText("Hourly suitability unit: /100 · times in IST")).toBeInTheDocument();
+  });
 });

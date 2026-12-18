@@ -41,14 +41,12 @@ export function LandingPage() {
                 Find a comparatively better time and place to practise.
               </h1>
               <p className="mt-4 max-w-lg text-base leading-relaxed text-muted">
-                VAYORA Clear Air Window compares cricket grounds and ranks practice
-                time windows using available air-quality information. It keeps
-                observed CPCB AQI separate from modelled forecasts and explains the
-                evidence and limits behind every score.
+                VAYORA Clear Air Window compares cricket grounds and ranks practice windows
+                using available air-quality information, keeping observed CPCB AQI separate
+                from modelled forecasts.
               </p>
-              <p className="mt-3 max-w-lg text-sm leading-relaxed text-muted">
-                Scores and windows are comparative planning aids, not medical safety
-                ratings or official health advice.
+              <p className="mt-3 max-w-lg text-sm text-muted">
+                Comparative planning aid only — not medical safety advice.
               </p>
               <div className="mt-6 flex flex-wrap gap-3">
                 <Link
@@ -76,12 +74,15 @@ export function LandingPage() {
 
             <div className="fade-up">
               <div className="rounded-xl border border-line bg-surface p-6 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-ink">Ground intelligence preview</p>
-                  <span className="rounded-sm border border-warn/30 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="break-anywhere text-sm font-semibold text-ink">Visual illustration · synthetic preview</p>
+                  <span className="shrink-0 rounded-sm border border-warn/30 bg-warn-soft px-2 py-0.5 text-xs font-medium text-warn">
                     Demo data
                   </span>
                 </div>
+                <p className="mt-2 text-xs font-medium text-warn">
+                  Illustration only — these are not live results or registered-ground data.
+                </p>
                 <div className="mt-4 grid grid-cols-3 gap-3">
                   {[
                     { label: "Ground A", score: "81.8", tone: "bg-accent" },
@@ -120,8 +121,7 @@ export function LandingPage() {
           How to read VAYORA
         </h2>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-muted">
-          VAYORA is a transparent decision-support aid for cricket practice planning.
-          These are the core concepts behind every screen.
+          The core concepts behind every screen.
         </p>
         <div className="mt-6 grid gap-6 md:grid-cols-2 lg:grid-cols-3">
           <div className="rounded-xl border border-line bg-panel p-6">
@@ -215,11 +215,10 @@ export function LandingPage() {
             <div>
               <h2 className="text-lg font-semibold text-ink">Data transparency and limits</h2>
               <p className="mt-2 text-sm leading-relaxed text-muted">
-                Forecasts are regional model outputs and may not represent conditions at the exact ground.
-                Observed CPCB AQI uses the Indian CPCB scale and is never mixed with forecast concentrations.
-                Scores and practice windows are deterministic, rule-based comparative planning indicators — not
-                trained ML predictions and not medical safety ratings.
-                Demo data is clearly labelled and is never presented as live.
+                Regional forecasts may not represent the exact ground. Observed CPCB AQI uses the Indian
+                CPCB scale and is never mixed with forecast concentrations. Scores and practice windows
+                are rule-based comparative planning indicators, not medical safety ratings. Synthetic
+                demo data is labelled and never presented as live.
               </p>
             </div>
           </div>

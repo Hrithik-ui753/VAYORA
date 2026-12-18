@@ -48,7 +48,8 @@ Error:
 - Common error codes: `VALIDATION_ERROR` (422), `BAD_REQUEST` (400),
   `GROUND_ALREADY_EXISTS` (409), `GROUND_NOT_FOUND` (404),
   `NO_GROUNDS_FOUND` (404), `INVALID_GROUND_IDS`, `TOO_MANY_GROUNDS`,
-  `INVALID_HORIZON`, `INVALID_WINDOW`, `INVALID_CITY` (400), `INTERNAL_ERROR` (500).
+  `INVALID_HORIZON`, `INVALID_WINDOW`, `INVALID_CITY`, `INVALID_COORDINATES`,
+  `INVALID_RADIUS` (400), `INTERNAL_ERROR` (500).
 
 All ground times are returned in UTC (ISO-8601 with `Z`). The API applies the
 `Asia/Kolkata` timezone when it parses provider data.
@@ -77,6 +78,9 @@ All ground times are returned in UTC (ISO-8601 with `Z`). The API applies the
 | POST | `/grounds` | Register a ground |
 | GET | `/grounds/compare?ground_ids=a,b` | Compare 2–10 grounds by Ground Intelligence Score |
 | GET | `/grounds/{ground_id}` | Get one ground |
+| GET | `/places/nearby?latitude=&longitude=&radius_km=50` | Discover mapped OpenStreetMap cricket facilities by actual coordinates (max 50 km) |
+| GET | `/places/environment?latitude=&longitude=` | Environmental intelligence for an external facility coordinate |
+| POST | `/places/reports` | Report an incorrect classification or missing ground |
 | GET | `/air-quality/{ground_id}?hours=48` | Observed AQI section + hourly forecast section |
 | GET | `/historical-conditions/{ground_id}?practice_horizon_hours=24` | Historical weather, cumulative air quality, dew and heat intelligence |
 | GET | `/practice-windows/{ground_id}` | Ranked hours and contiguous practice windows |
@@ -125,7 +129,102 @@ Returns `201` with the stored ground. A duplicate `ground_id` returns `409`
 
 ### GET /grounds/{ground_id}
 
-Returns one ground, or `404` `GROUND_NOT_FOUND`.
+Returns one ground, or `404` `GROUND_NOT_FOUND`. Only registered VAYORA grounds
+are returned here; discovered external facilities never appear in this endpoint.
+
+### External facility discovery (Phase 6.3.6 — OpenStreetMap Overpass)
+
+Discovery is separate from registration. External results are provider
+observations with their own `place_id` namespace, never registered grounds. They
+are not valid inputs to `/air-quality/{ground_id}`, `/grounds/compare`,
+`/practice-windows/{ground_id}`, or other registered-ground endpoints. No
+synthetic, local, or hardcoded fallback grounds are ever substituted when a
+provider is unavailable.
+
+#### GET /places/nearby?latitude=17.385&longitude=78.4867&radius_km=50
+
+| Name | Required | Rules |
+| --- | --- | --- |
+| `latitude` | Yes | Finite value −90 to 90 (device/user coordinate) |
+| `longitude` | Yes | Finite value −180 to 180 (device/user coordinate) |
+| `radius_km` | No | One of `5`, `10`, `25`, `50` (default `50`; maximum `50`, invalid values rejected) |
+| `query` | No | Optional name text filter, max 120 chars |
+
+Response `data`:
+
+- `latitude`, `longitude`, `radius_km`, `count`
+- `provider`: `name`, `status`, `reason`, `attribution`, `warnings`. Status is
+  `available`, `partial`, `no_results`, `unavailable`, or `not_configured`.
+- `search_terms`: provider terms actually requested (the bounded OpenStreetMap
+  Overpass query for the selected radius).
+- `places`: each has `place_id`, `provider`, `source_id`, `name`, coordinates,
+  `address`, `city`, `district`, `classification`, `kind`,
+  `classification_reasons`, `types`, `source_url`, `attribution`,
+  `distance_km`, `is_registered`, `matched_ground_id`, `registration_status`,
+  `verification_note`, `environmental_intelligence`, `also_reported_by`, and
+  `limitations`.
+- `coverage_note`, `notes`.
+
+Classification values:
+
+- `confirmed_cricket`: provider data explicitly says cricket ground/stadium/
+  academy/practice nets/training facility.
+- `likely_cricket`: provider data contains cricket but not a verified type.
+- `general_sports`: generic sports complex/field/club/stadium with no cricket
+  evidence; never presented as a confirmed cricket ground.
+- `unverified`: no cricket or sports facility signal.
+
+Registration states:
+
+- `discovered_externally`: external result with no registered-ground match.
+- `ground_details_verified`: provider supplied name, coordinates, address and
+  stable id. This is **provider detail completeness**, not VAYORA field verification.
+- `registered_in_vayora`: matched to an existing registered ground by validated
+  coordinate proximity and name similarity; `matched_ground_id` identifies it.
+
+`environmental_intelligence.status` is `not_checked` in the list response. Use
+`/places/environment` with the place's own coordinates to retrieve real data.
+Zero results never mean "there are no cricket grounds nearby": the response
+always carries `coverage_note`, and provider failures are reported explicitly.
+
+Invalid coordinates return `400 INVALID_COORDINATES`; an unsupported radius
+returns `400 INVALID_RADIUS`.
+
+#### GET /places/environment?latitude=17.385&longitude=78.4867&name=Ground
+
+Fetches modelled forecast and nearest official observed station using **only the
+supplied coordinate** and a transient, unregistered ground object. No reading is
+copied from another registered ground.
+
+Response `data`:
+
+- `latitude`, `longitude`, `status` (`available`/`unavailable`), `reason`, `note`
+- `station`: `station_id`, `station_name`, `distance_km`, `city` (from published
+  CPCB station coordinates), or null.
+- `observed`: `available`, `record` (CPCB AQI, sub-indices, source, timestamp),
+  `warnings`, `note`. Observed AQI stays on the Indian CPCB 0–500 scale.
+- `forecast`: `available`, `slot_count`, `is_mock`, `source`, `fetched_at`,
+  `warnings`. Forecast values are provider-grid model output, not ground
+  measurements.
+- `limitations`.
+
+Missing providers return explicit unavailable sections, never zeros or copied
+values.
+
+#### POST /places/reports
+
+Body (`extra="forbid"`):
+
+| Field | Type | Required | Rules |
+| --- | --- | --- | --- |
+| `provider` | string | Yes | 1–64 chars |
+| `place_id` | string | Yes | 1–256 chars |
+| `report_type` | `incorrect_classification` \| `missing_ground` \| `other` | Yes | — |
+| `details` | string | No | Max 5000 chars |
+
+Returns `accepted`, `report_type`, `note`, and `stored`. Reports are recorded in
+the serving process and structured logs; they do not mutate the registered-ground
+registry.
 
 ### GET /grounds/compare?ground_ids=id1,id2
 

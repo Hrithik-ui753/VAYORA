@@ -11,14 +11,24 @@ import {
   X,
 } from "lucide-react";
 import { Card } from "../components/ui/Card";
-import { Input } from "../components/ui/Input";
+import { Input, Textarea } from "../components/ui/Input";
 import { Select } from "../components/ui/Select";
 import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { Badge } from "../components/ui/Badge";
 import { Alert } from "../components/ui/Alert";
 import { LoadingState } from "../components/ui/LoadingState";
-import { fetchGrounds, fetchCompare, fetchAirQuality, fetchPracticeWindows } from "../api";
+import {
+  fetchGrounds,
+  fetchCompare,
+  fetchAirQuality,
+  fetchPracticeWindows,
+  fetchNearbyPlaces,
+  fetchGeocodeSearch,
+  fetchPlaceEnvironment,
+  reportDiscoveryIssue,
+  type GeocodeResult,
+} from "../api";
 import { useAsync } from "../hooks/useAsync";
 import { formatNumber, confidenceTone, formatDate, formatWindow } from "../utils/format";
 import {
@@ -30,7 +40,19 @@ import {
   type SearchRadiusKm,
 } from "../utils/geo";
 import { requestCurrentLocation, reverseGeocode } from "../services/locationDiscovery";
-import type { Ground, GroundScore, AirQualityResponse, PracticeWindowsResult } from "../types";
+import type {
+  AirQualityResponse,
+  DiscoveredPlace,
+  DiscoveryReportType,
+  Ground,
+  GroundScore,
+  NearbyPlacesResult,
+  PlaceClassification,
+  PlaceEnvironmentResult,
+  PlaceKind,
+  PlaceProviderStatus,
+  PracticeWindowsResult,
+} from "../types";
 
 interface EnrichedGround {
   ground: Ground;
@@ -53,6 +75,105 @@ type CityDetectionState = "idle" | "loading" | "ready" | "error";
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
+}
+
+type FacilityTypeFilter = "all" | "cricket" | "academies" | "nets" | "general" | "unverified";
+type BadgeTone = "neutral" | "success" | "warn" | "danger" | "info";
+
+interface NearbyPlacesState {
+  loading: boolean;
+  data: NearbyPlacesResult | null;
+  error: string | null;
+}
+
+interface PlaceEnvironmentState {
+  loading: boolean;
+  data: PlaceEnvironmentResult | null;
+  error: string | null;
+}
+
+interface PlaceReportState {
+  open: boolean;
+  reportType: DiscoveryReportType;
+  details: string;
+  submitting: boolean;
+  result: string | null;
+  error: string | null;
+}
+
+interface LocatedPlace {
+  place: DiscoveredPlace;
+  distanceKm: number | null;
+}
+
+const classificationLabels: Record<PlaceClassification, string> = {
+  confirmed_cricket: "Confirmed cricket",
+  likely_cricket: "Likely cricket",
+  general_sports: "General sports",
+  unverified: "Unverified",
+};
+
+const classificationTones: Record<PlaceClassification, BadgeTone> = {
+  confirmed_cricket: "success",
+  likely_cricket: "info",
+  general_sports: "neutral",
+  unverified: "warn",
+};
+
+const kindLabels: Record<PlaceKind, string> = {
+  cricket_ground: "Cricket ground",
+  cricket_stadium: "Cricket stadium",
+  cricket_academy: "Cricket academy",
+  cricket_practice_nets: "Cricket practice nets",
+  cricket_training_facility: "Cricket training facility",
+  sports_complex: "Sports complex",
+  athletic_field: "Athletic field",
+  sports_club: "Sports club",
+  other: "Other facility",
+};
+
+const providerLabels: Record<string, string> = {
+  none: "No provider",
+  overpass: "OpenStreetMap Overpass",
+  overpass_osm: "OpenStreetMap Overpass",
+};
+
+function matchesFacilityType(place: DiscoveredPlace, filter: FacilityTypeFilter): boolean {
+  switch (filter) {
+    case "cricket":
+      return place.classification === "confirmed_cricket" || place.classification === "likely_cricket";
+    case "academies":
+      return place.kind === "cricket_academy";
+    case "nets":
+      return place.kind === "cricket_practice_nets";
+    case "general":
+      return (
+        place.classification === "general_sports" ||
+        place.kind === "sports_complex" ||
+        place.kind === "athletic_field" ||
+        place.kind === "sports_club"
+      );
+    case "unverified":
+      return place.classification === "unverified";
+    default:
+      return true;
+  }
+}
+
+// The environment payload keeps the station record intentionally generic. Only
+// an explicitly numeric AQI field is displayed; no value is inferred or invented.
+function observedAqiFromRecord(record: object | null): number | null {
+  if (!record || typeof record !== "object") return null;
+  const values = record as Record<string, unknown>;
+  for (const key of ["cpcb_aqi", "aqi", "observed_aqi"]) {
+    const value = values[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function isUsableProviderStatus(status: PlaceProviderStatus): boolean {
+  return status === "available" || status === "partial";
 }
 
 // Backend compare accepts at most 10 ids and requires at least 2. Split larger
@@ -119,18 +240,41 @@ export function GroundsPage() {
   const [locationStatus, setLocationStatus] = useState<LocationStatus>("idle");
   const [locationError, setLocationError] = useState<string | null>(null);
   const [coords, setCoords] = useState<Coordinates | null>(null);
-  const [radiusKm, setRadiusKm] = useState<SearchRadiusKm>(10);
+  const [radiusKm, setRadiusKm] = useState<SearchRadiusKm>(50);
   const [detectedCity, setDetectedCity] = useState<string | null>(null);
   const [detectedLocality, setDetectedLocality] = useState<string | null>(null);
   const [detectedRegion, setDetectedRegion] = useState<string | null>(null);
   const [cityDetectionState, setCityDetectionState] = useState<CityDetectionState>("idle");
   const [cityDetectionError, setCityDetectionError] = useState<string | null>(null);
   const [practiceByGround, setPracticeByGround] = useState<Record<string, PracticeState>>({});
+  const [nearbyPlacesState, setNearbyPlacesState] = useState<NearbyPlacesState>({
+    loading: false,
+    data: null,
+    error: null,
+  });
+  const [locationMode, setLocationMode] = useState<"gps" | "manual" | null>(null);
+  const [manualCoords, setManualCoords] = useState<Coordinates | null>(null);
+  const [manualLabel, setManualLabel] = useState<string | null>(null);
+  const [geocodeQuery, setGeocodeQuery] = useState("");
+  const [geocodeResults, setGeocodeResults] = useState<GeocodeResult[]>([]);
+  const [geocodeLoading, setGeocodeLoading] = useState(false);
+  const [geocodeError, setGeocodeError] = useState<string | null>(null);
+
+  const [facilityTypeFilter, setFacilityTypeFilter] =
+    useState<FacilityTypeFilter>("all");
+  const [environmentByPlace, setEnvironmentByPlace] = useState<
+    Record<string, PlaceEnvironmentState>
+  >({});
+  const [reportByPlace, setReportByPlace] = useState<Record<string, PlaceReportState>>({});
   const locationRequestRef = useRef(0);
+  const placesRequestRef = useRef(0);
+  const geocodeRequestRef = useRef(0);
 
   useEffect(() => {
     return () => {
       locationRequestRef.current += 1;
+      placesRequestRef.current += 1;
+      geocodeRequestRef.current += 1;
     };
   }, []);
 
@@ -264,36 +408,239 @@ export function GroundsPage() {
     };
   }, [nearbyKey]);
 
+  const locationLatitude = coords?.latitude ?? null;
+  const locationLongitude = coords?.longitude ?? null;
+
+  // Discovered places use a separate request from the registered-ground
+  // enrichment above. A stale response is never applied after the location,
+  // radius or permission changes.
+  useEffect(() => {
+    if (!locationActive || locationLatitude === null || locationLongitude === null) {
+      setNearbyPlacesState({ loading: false, data: null, error: null });
+      setEnvironmentByPlace({});
+      setReportByPlace({});
+      setFacilityTypeFilter("all");
+      return;
+    }
+    const requestId = ++placesRequestRef.current;
+    setNearbyPlacesState({ loading: true, data: null, error: null });
+    setEnvironmentByPlace({});
+    setReportByPlace({});
+    setFacilityTypeFilter("all");
+    fetchNearbyPlaces({
+      latitude: locationLatitude,
+      longitude: locationLongitude,
+      radiusKm,
+    })
+      .then((result) => {
+        if (requestId !== placesRequestRef.current) return;
+        setNearbyPlacesState({ loading: false, data: result.data, error: null });
+      })
+      .catch((err) => {
+        if (requestId !== placesRequestRef.current) return;
+        setNearbyPlacesState({
+          loading: false,
+          data: null,
+          error: errorMessage(err, "The nearby place search could not be completed."),
+        });
+      });
+  }, [locationActive, locationLatitude, locationLongitude, radiusKm]);
+
+  const nearbyData = nearbyPlacesState.data;
+
+  const locatedPlaces = useMemo<LocatedPlace[]>(() => {
+    const places = nearbyData?.places ?? [];
+    return places.map((place) => ({
+      place,
+      // Recompute from the place's actual coordinates; only fall back to the
+      // backend value when those coordinates are unusable.
+      distanceKm:
+        coords && isValidCoordinates(place.latitude, place.longitude)
+          ? haversineKm(coords, { latitude: place.latitude, longitude: place.longitude })
+          : place.distance_km,
+    }));
+  }, [nearbyData, coords]);
+
+  const verifiedCricketPlaceCount = useMemo(
+    () =>
+      (nearbyData?.places ?? []).filter(
+        (place) =>
+          place.classification === "confirmed_cricket" ||
+          place.classification === "likely_cricket"
+      ).length,
+    [nearbyData]
+  );
+
+  const filteredPlaces = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return locatedPlaces
+      .filter(({ place }) => {
+        if (!matchesFacilityType(place, facilityTypeFilter)) return false;
+        if (!q) return true;
+        return (
+          place.name.toLowerCase().includes(q) ||
+          (place.address ?? "").toLowerCase().includes(q) ||
+          (place.city ?? "").toLowerCase().includes(q) ||
+          (place.district ?? "").toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (a.distanceKm === null && b.distanceKm === null) return 0;
+        if (a.distanceKm === null) return 1;
+        if (b.distanceKm === null) return -1;
+        return a.distanceKm - b.distanceKm;
+      });
+  }, [locatedPlaces, facilityTypeFilter, query]);
+
+  const environmentRequestRef = useRef<Record<string, number>>({});
+
+  const checkPlaceEnvironment = async (place: DiscoveredPlace) => {
+    const requestId = (environmentRequestRef.current[place.place_id] ?? 0) + 1;
+    environmentRequestRef.current[place.place_id] = requestId;
+    setEnvironmentByPlace((prev) => ({
+      ...prev,
+      [place.place_id]: { loading: true, data: null, error: null },
+    }));
+    try {
+      const result = await fetchPlaceEnvironment({
+        latitude: place.latitude,
+        longitude: place.longitude,
+        name: place.name,
+      });
+      if (requestId !== environmentRequestRef.current[place.place_id]) return;
+      setEnvironmentByPlace((prev) => ({
+        ...prev,
+        [place.place_id]: { loading: false, data: result.data, error: null },
+      }));
+    } catch (err) {
+      if (requestId !== environmentRequestRef.current[place.place_id]) return;
+      setEnvironmentByPlace((prev) => ({
+        ...prev,
+        [place.place_id]: {
+          loading: false,
+          data: null,
+          error: errorMessage(err, "Environmental data could not be checked."),
+        },
+      }));
+    }
+  };
+
+  const togglePlaceReport = (placeId: string) => {
+    setReportByPlace((prev) => {
+      const current = prev[placeId];
+      if (current?.open) return { ...prev, [placeId]: { ...current, open: false } };
+      return {
+        ...prev,
+        [placeId]: {
+          open: true,
+          reportType: "incorrect_classification",
+          details: "",
+          submitting: false,
+          result: null,
+          error: null,
+        },
+      };
+    });
+  };
+
+  const submitPlaceReport = async (place: DiscoveredPlace) => {
+    const current = reportByPlace[place.place_id];
+    if (!current?.details.trim() || current.submitting) return;
+    const details = current.details.trim();
+    const reportType = current.reportType;
+    setReportByPlace((prev) => ({
+      ...prev,
+      [place.place_id]: {
+        ...(prev[place.place_id] ?? current),
+        submitting: true,
+        result: null,
+        error: null,
+      },
+    }));
+    try {
+      const result = await reportDiscoveryIssue({
+        provider: place.provider,
+        place_id: place.place_id,
+        report_type: reportType,
+        details,
+      });
+      setReportByPlace((prev) => ({
+        ...prev,
+        [place.place_id]: {
+          ...(prev[place.place_id] ?? current),
+          submitting: false,
+          result: result.data.note,
+          error: null,
+        },
+      }));
+    } catch (err) {
+      setReportByPlace((prev) => ({
+        ...prev,
+        [place.place_id]: {
+          ...(prev[place.place_id] ?? current),
+          submitting: false,
+          result: null,
+          error: errorMessage(err, "The report could not be sent. Please try again."),
+        },
+      }));
+    }
+  };
+
   const clearLocationState = () => {
     locationRequestRef.current += 1;
+    placesRequestRef.current += 1;
+    geocodeRequestRef.current += 1;
     setLocationStatus("idle");
     setLocationError(null);
     setCoords(null);
+    setLocationMode(null);
+    setManualCoords(null);
+    setManualLabel(null);
+    setGeocodeQuery("");
+    setGeocodeResults([]);
+    setGeocodeError(null);
     setDetectedCity(null);
     setDetectedLocality(null);
     setDetectedRegion(null);
     setCityDetectionState("idle");
     setCityDetectionError(null);
     setPracticeByGround({});
+    setNearbyPlacesState({ loading: false, data: null, error: null });
+    setFacilityTypeFilter("all");
+    setEnvironmentByPlace({});
+    setReportByPlace({});
   };
 
   const handleLocate = async () => {
     const requestId = ++locationRequestRef.current;
+    placesRequestRef.current += 1;
+    geocodeRequestRef.current += 1;
     setLocationStatus("requesting");
     setLocationError(null);
     setCoords(null);
+    setLocationMode(null);
+    setManualCoords(null);
+    setManualLabel(null);
+    setGeocodeQuery("");
+    setGeocodeResults([]);
+    setGeocodeError(null);
     setDetectedCity(null);
     setDetectedLocality(null);
     setDetectedRegion(null);
     setCityDetectionState("idle");
     setCityDetectionError(null);
     setPracticeByGround({});
+    setNearbyPlacesState({ loading: false, data: null, error: null });
+    setFacilityTypeFilter("all");
+    setEnvironmentByPlace({});
+    setReportByPlace({});
 
     try {
       const position = await requestCurrentLocation();
       if (requestId !== locationRequestRef.current) return;
       setCoords(position);
       setLocationStatus("ready");
+      setLocationMode("gps");
       setCity("All");
       setSortBy("distance");
       setSortDir("asc");
@@ -332,6 +679,71 @@ export function GroundsPage() {
     clearLocationState();
     setSortBy("name");
     setSortDir("asc");
+  };
+
+  const handleGeocodeSearch = async (event?: React.FormEvent) => {
+    event?.preventDefault();
+    const q = geocodeQuery.trim();
+    if (q.length < 2) {
+      setGeocodeError("Enter at least two characters to search for a location.");
+      setGeocodeResults([]);
+      return;
+    }
+    const requestId = ++geocodeRequestRef.current;
+    setGeocodeLoading(true);
+    setGeocodeError(null);
+    try {
+      const result = await fetchGeocodeSearch(q);
+      if (requestId !== geocodeRequestRef.current) return;
+      setGeocodeResults(result.data.results);
+      if (result.data.results.length === 0) {
+        setGeocodeError("No matching location found. Try a different spelling or a broader place name.");
+      }
+    } catch (err) {
+      if (requestId !== geocodeRequestRef.current) return;
+      setGeocodeResults([]);
+      setGeocodeError(errorMessage(err, "Location search is unavailable right now."));
+    } finally {
+      if (requestId === geocodeRequestRef.current) setGeocodeLoading(false);
+    }
+  };
+
+  const handleSelectGeocodeResult = (result: GeocodeResult) => {
+    if (!isValidCoordinates(result.latitude, result.longitude)) {
+      setGeocodeError("The selected location has invalid coordinates.");
+      return;
+    }
+    locationRequestRef.current += 1;
+    placesRequestRef.current += 1;
+    geocodeRequestRef.current += 1;
+    setCoords({ latitude: result.latitude, longitude: result.longitude });
+    setManualCoords({ latitude: result.latitude, longitude: result.longitude });
+    setManualLabel(result.display_name ?? result.city ?? "Selected location");
+    setLocationMode("manual");
+    setDetectedCity(null);
+    setDetectedLocality(null);
+    setDetectedRegion(null);
+    setCityDetectionState("idle");
+    setCityDetectionError(null);
+    setLocationStatus("ready");
+    setLocationError(null);
+    setCity("All");
+    setSortBy("distance");
+    setSortDir("asc");
+    setPracticeByGround({});
+    setNearbyPlacesState({ loading: false, data: null, error: null });
+    setFacilityTypeFilter("all");
+    setEnvironmentByPlace({});
+    setReportByPlace({});
+    setGeocodeResults([]);
+  };
+
+  const clearManualLocation = () => {
+    clearLocationState();
+    if (sortBy === "distance") {
+      setSortBy("name");
+      setSortDir("asc");
+    }
   };
 
   const clearFilters = () => {
@@ -378,19 +790,6 @@ export function GroundsPage() {
     );
   }
 
-  if (items.length === 0) {
-    return (
-      <div className="space-y-6">
-        <h1 className="font-display text-3xl text-ink">Grounds</h1>
-        <EmptyState
-          headingLevel={2}
-          title="No grounds registered yet"
-          description="Grounds registered in VAYORA will appear here with their latest observed and forecast summaries."
-        />
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -413,8 +812,9 @@ export function GroundsPage() {
             </div>
             <p className="mt-1 text-sm text-muted">
               Allow location access only when you choose. VAYORA uses your device location to find
-              registered cricket grounds within your selected radius and to detect your city. Location
-              is not tracked or stored in this browser; city detection uses rounded coordinates.
+              mapped cricket facilities from OpenStreetMap within your selected radius (maximum
+              50 km) and to detect your city. Location is not tracked or stored in this browser;
+              city detection uses rounded coordinates.
             </p>
           </div>
 
@@ -496,12 +896,82 @@ export function GroundsPage() {
                   Clear location
                 </Button>
               </div>
+              <p className="text-xs text-muted" role="status" aria-live="polite">
+                {locationMode === "manual"
+                  ? "Searching around your selected location."
+                  : `Searching for cricket facilities within ${radiusKm} km of your location.`}
+              </p>
               <p className="text-xs text-muted">
                 Precise coordinates stay in this page&apos;s memory only and are not displayed or
                 saved in browser storage.
               </p>
             </div>
           )}
+
+          <div className="space-y-3 rounded-md border border-line bg-surface p-3">
+            <div>
+              <label htmlFor="manual-location-search" className="block text-xs font-medium text-muted">
+                Manual location search
+              </label>
+              <p className="mt-1 text-xs text-muted">
+                Search for a city, locality, area or recognised place name without granting location
+                access. Results come from OpenStreetMap Nominatim; select the correct match before
+                searching.
+              </p>
+            </div>
+            <form className="flex flex-wrap items-end gap-2" onSubmit={handleGeocodeSearch}>
+              <Input
+                id="manual-location-search"
+                value={geocodeQuery}
+                onChange={(event) => setGeocodeQuery(event.target.value)}
+                placeholder="e.g. Hayathnagar, Hyderabad"
+                aria-label="Manual location search"
+                className="min-w-[12rem] flex-1"
+              />
+              <Button type="submit" variant="secondary" loading={geocodeLoading}>
+                <Search className="h-4 w-4" aria-hidden="true" />
+                Search location
+              </Button>
+            </form>
+            {geocodeError && (
+              <Alert tone="warn" title="Location search unavailable">
+                {geocodeError}
+              </Alert>
+            )}
+            {geocodeResults.length > 0 && (
+              <ul className="space-y-2" aria-label="Location search results">
+                {geocodeResults.map((result, index) => (
+                  <li key={`${result.latitude}-${result.longitude}-${index}`}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      className="w-full justify-start text-left"
+                      onClick={() => handleSelectGeocodeResult(result)}
+                    >
+                      <span className="block text-sm font-medium text-ink">
+                        {result.display_name ?? "Unnamed location"}
+                      </span>
+                      <span className="block text-xs text-muted">
+                        {[result.city, result.country].filter(Boolean).join(" · ") ||
+                          "Coordinates available"}
+                      </span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {locationMode === "manual" && manualLabel && (
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-xs text-ink" aria-live="polite">
+                  <span className="font-medium">Selected location:</span> {manualLabel} ·{" "}
+                  {manualCoords?.latitude.toFixed(4)}, {manualCoords?.longitude.toFixed(4)}
+                </p>
+                <Button type="button" variant="ghost" size="sm" onClick={clearManualLocation}>
+                  Clear selected location
+                </Button>
+              </div>
+            )}
+          </div>
 
           <div className="max-w-xs">
             <label htmlFor="manual-city" className="block text-xs font-medium text-muted">
@@ -527,6 +997,450 @@ export function GroundsPage() {
         </section>
       </Card>
 
+      {locationActive && (
+        <Card className="min-w-0">
+          <section aria-labelledby="discovered-places-heading" className="space-y-4">
+            <div className="min-w-0">
+              <h2 id="discovered-places-heading" className="text-lg font-semibold text-ink">
+                Nearby cricket facilities
+              </h2>
+              <p className="mt-1 text-sm text-muted">
+                Mapped places from OpenStreetMap are listed separately from grounds registered in
+                VAYORA. Classification uses OSM tags only and is not a field inspection. Distances
+                use each place&apos;s mapped coordinates from your {locationMode === "manual" ? "selected location" : "actual location"}.
+              </p>
+            </div>
+
+            {nearbyPlacesState.loading && (
+              <LoadingState message="Searching OpenStreetMap Overpass..." />
+            )}
+
+            {nearbyPlacesState.error && (
+              <Alert tone="warn" title="Nearby facility search unavailable">
+                {nearbyPlacesState.error} No facility can be confirmed from this response. This does
+                not mean there are no cricket grounds in the area.
+              </Alert>
+            )}
+
+            {nearbyData && (
+              <div className="space-y-1 text-xs text-muted">
+                <p>
+                  Provider:{" "}
+                  <span className="font-medium text-ink">
+                    {providerLabels[nearbyData.provider.name] ?? nearbyData.provider.name}
+                  </span>{" "}
+                  · Status: {nearbyData.provider.status.replace(/_/g, " ")}
+                </p>
+                <p>Attribution: {nearbyData.provider.attribution}</p>
+                <p>
+                  <a
+                    href="https://www.openstreetmap.org/copyright"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-sm font-medium text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  >
+                    © OpenStreetMap contributors
+                  </a>
+                </p>
+                {nearbyData.provider.reason && (
+                  <p>Provider note: {nearbyData.provider.reason}</p>
+                )}
+                {nearbyData.provider.warnings.length > 0 && (
+                  <p>Provider warnings: {nearbyData.provider.warnings.join(" ")}</p>
+                )}
+                <p>Search terms used: {nearbyData.search_terms.join(", ")}</p>
+                <p>Coverage: {nearbyData.coverage_note}</p>
+              </div>
+            )}
+
+            {nearbyData &&
+              (nearbyData.provider.status === "unavailable" ||
+                nearbyData.provider.status === "not_configured") && (
+                <Alert
+                  tone="warn"
+                  title={
+                    nearbyData.provider.status === "not_configured"
+                      ? "Nearby provider not configured"
+                      : "Nearby provider unavailable"
+                  }
+                >
+                  {nearbyData.provider.reason ??
+                    "The place provider cannot be used for this search."} No nearby facility results
+                  can be confirmed; this is not evidence that there are no cricket grounds in the
+                  area.
+                </Alert>
+              )}
+
+            {nearbyData &&
+              (nearbyData.provider.status === "no_results" ||
+                (isUsableProviderStatus(nearbyData.provider.status) &&
+                  nearbyData.places.length === 0)) && (
+                <EmptyState
+                  headingLevel={3}
+                  title="No mapped cricket grounds found"
+                  description={`No mapped cricket grounds found within ${radiusKm} km. OpenStreetMap coverage may be incomplete.`}
+                />
+              )}
+
+            {nearbyData?.provider.status === "partial" && (
+              <Alert tone="warn" title="Incomplete search coverage">
+                {nearbyData.provider.reason ? `${nearbyData.provider.reason}. ` : ""}
+                {nearbyData.coverage_note} Results are partial and may miss cricket facilities.
+                {nearbyData.provider.warnings.length > 0
+                  ? ` Warnings: ${nearbyData.provider.warnings.join(" ")}`
+                  : ""}
+              </Alert>
+            )}
+
+            {nearbyData &&
+              isUsableProviderStatus(nearbyData.provider.status) &&
+              nearbyData.places.length > 0 &&
+              verifiedCricketPlaceCount === 0 && (
+                <EmptyState
+                  headingLevel={3}
+                  title="No verified cricket facilities among returned places"
+                  description="None of the returned places are classified as confirmed or likely cricket facilities. This does not mean there are no cricket grounds in the area."
+                />
+              )}
+
+            {nearbyData && nearbyData.places.length > 0 && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-end gap-3">
+                  <div>
+                    <label
+                      htmlFor="facility-type-filter"
+                      className="block text-xs font-medium text-muted"
+                    >
+                      Facility type
+                    </label>
+                    <Select
+                      id="facility-type-filter"
+                      value={facilityTypeFilter}
+                      onChange={(event) =>
+                        setFacilityTypeFilter(event.target.value as FacilityTypeFilter)
+                      }
+                      aria-label="Filter facilities by type"
+                      className="mt-1 w-56"
+                    >
+                      <option value="all">All facility types</option>
+                      <option value="cricket">Confirmed and likely cricket</option>
+                      <option value="academies">Cricket academies</option>
+                      <option value="nets">Practice nets</option>
+                      <option value="general">General sports</option>
+                      <option value="unverified">Unverified</option>
+                    </Select>
+                  </div>
+                  <p role="status" aria-live="polite" className="pb-2 text-xs text-muted">
+                    Showing {filteredPlaces.length} of {nearbyData.places.length} discovered places
+                  </p>
+                </div>
+
+                {filteredPlaces.length === 0 ? (
+                  <EmptyState
+                    headingLevel={3}
+                    title="No facilities match your filters"
+                    description="Try a different facility type or a different name search. Registered grounds are unaffected."
+                    action={
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => {
+                          setFacilityTypeFilter("all");
+                          setQuery("");
+                        }}
+                      >
+                        Clear facility filters
+                      </Button>
+                    }
+                  />
+                ) : (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {filteredPlaces.map(({ place, distanceKm }) => {
+                      const envState = environmentByPlace[place.place_id];
+                      const reportState = reportByPlace[place.place_id];
+                      const observedAqi = envState?.data?.observed
+                        ? observedAqiFromRecord(envState.data.observed.record)
+                        : null;
+                      const forecast = envState?.data?.forecast ?? null;
+                      return (
+                        <Card key={place.place_id} className="min-w-0">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <h3 className="break-anywhere font-semibold text-ink">{place.name}</h3>
+                            <Badge tone={classificationTones[place.classification]}>
+                              {classificationLabels[place.classification]}
+                            </Badge>
+                          </div>
+                          <p className="mt-1 text-xs text-muted">{kindLabels[place.kind]}</p>
+                          <p className="mt-1 break-anywhere text-xs text-muted">
+                            {[place.address, place.city, place.district].filter(Boolean).join(" · ") ||
+                              "Address unavailable"}
+                          </p>
+                          {distanceKm !== null && (
+                            <p className="mt-1 inline-flex items-center gap-1 text-xs font-medium text-info">
+                              <MapPin className="h-3 w-3" aria-hidden="true" />
+                              {formatDistanceKm(distanceKm)} away
+                            </p>
+                          )}
+                          <p className="mt-2 text-xs text-muted">
+                            Registration:{" "}
+                            {place.registration_status === "registered_in_vayora" || place.is_registered
+                              ? "Registered in VAYORA"
+                              : "Discovered externally"}
+                            {place.registration_status === "ground_details_verified"
+                              ? " · ground details verified"
+                              : ""}
+                          </p>
+                          {place.classification_reasons.length > 0 && (
+                            <p className="mt-1 text-xs text-muted">
+                              Classification basis: {place.classification_reasons.join(" ")}
+                            </p>
+                          )}
+                          {place.limitations.length > 0 && (
+                            <p className="mt-1 text-xs text-muted">
+                              Limitations: {place.limitations.join(" ")}
+                            </p>
+                          )}
+                          <p className="mt-1 text-xs text-muted">
+                            {place.environmental_intelligence.status === "not_checked"
+                              ? "Environmental intelligence not yet available for this ground. "
+                              : `Environmental data status: ${place.environmental_intelligence.status}. `}
+                            {place.environmental_intelligence.note}
+                            {place.environmental_intelligence.reason
+                              ? ` ${place.environmental_intelligence.reason}`
+                              : ""}
+                          </p>
+                          {place.source_url ? (
+                            <p className="mt-1 text-xs">
+                              <a
+                                href={place.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="rounded-sm text-accent hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                              >
+                                Source: {place.attribution}
+                              </a>
+                            </p>
+                          ) : (
+                            <p className="mt-1 text-xs text-muted">
+                              Source attribution: {place.attribution}
+                            </p>
+                          )}
+
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              loading={envState?.loading === true}
+                              aria-label={`Check environmental data for ${place.name}`}
+                              onClick={() => checkPlaceEnvironment(place)}
+                            >
+                              Check environmental data
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Report issue for ${place.name}`}
+                              onClick={() => togglePlaceReport(place.place_id)}
+                            >
+                              Report issue
+                            </Button>
+                            {place.source_url && (
+                              <a
+                                href={place.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label={`View details for ${place.name}`}
+                                className="rounded-sm text-sm font-medium text-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                              >
+                                View details
+                              </a>
+                            )}
+                            {place.matched_ground_id && (
+                              <Link
+                                to={`/grounds/${place.matched_ground_id}`}
+                                aria-label={`${place.name} — view registered ground details`}
+                                className="rounded-sm text-sm font-medium text-muted hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                              >
+                                View registered ground details
+                              </Link>
+                            )}
+                          </div>
+
+                          {envState?.error && (
+                            <Alert tone="warn" title="Environmental data unavailable">
+                              {envState.error}
+                            </Alert>
+                          )}
+
+                          {envState?.data && (
+                            <div className="mt-3 space-y-1 rounded-md border border-line bg-surface p-3 text-xs text-ink">
+                              <p className="font-medium">
+                                Environmental data (requested for this place)
+                              </p>
+                              <p>Status: {envState.data.status}</p>
+                              {envState.data.status === "unavailable" && (
+                                <>
+                                  <p>Environmental intelligence not yet available for this ground.</p>
+                                  <p>
+                                    Reason:{" "}
+                                    {envState.data.reason ??
+                                      "No reason was provided by the provider."}
+                                  </p>
+                                </>
+                              )}
+                              {envState.data.station && (
+                                <p>
+                                  Station: {envState.data.station.station_name} ·{" "}
+                                  {formatDistanceKm(envState.data.station.distance_km)} away
+                                  {envState.data.station.city
+                                    ? ` · ${envState.data.station.city}`
+                                    : ""}
+                                </p>
+                              )}
+                              {envState.data.observed && (
+                                <div>
+                                  <p className="font-medium">
+                                    Observed station reading (not modelled)
+                                  </p>
+                                  {envState.data.observed.available ? (
+                                    <p>
+                                      AQI from station record:{" "}
+                                      {observedAqi !== null
+                                        ? formatNumber(observedAqi, 0)
+                                        : "not provided in the record"}
+                                    </p>
+                                  ) : (
+                                    <p>Not available: {envState.data.observed.note}</p>
+                                  )}
+                                  {envState.data.observed.warnings.length > 0 && (
+                                    <p>
+                                      Warnings: {envState.data.observed.warnings.join(" ")}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              {forecast && (
+                                <div>
+                                  <p className="font-medium">
+                                    Modelled forecast (not an observation)
+                                  </p>
+                                  <p>
+                                    {forecast.available
+                                      ? `${forecast.slot_count} slots · ${forecast.source} · ${forecast.is_mock ? "mock" : "provider"} data`
+                                      : "Forecast unavailable"}
+                                    · Fetched {formatDate(forecast.fetched_at)}
+                                  </p>
+                                  <p>
+                                    Provenance: {forecast.source} (
+                                    {forecast.is_mock ? "mock data" : "provider data"})
+                                  </p>
+                                  {forecast.warnings.length > 0 && (
+                                    <p>Warnings: {forecast.warnings.join(" ")}</p>
+                                  )}
+                                </div>
+                              )}
+                              <p>{envState.data.note}</p>
+                            </div>
+                          )}
+
+                          {reportState?.open && (
+                            <div className="mt-3 space-y-2 rounded-md border border-line bg-surface p-3">
+                              <div>
+                                <label
+                                  htmlFor={`report-type-${place.place_id}`}
+                                  className="block text-xs font-medium text-muted"
+                                >
+                                  Report type
+                                </label>
+                                <Select
+                                  id={`report-type-${place.place_id}`}
+                                  value={reportState.reportType}
+                                  onChange={(event) =>
+                                    setReportByPlace((prev) => ({
+                                      ...prev,
+                                      [place.place_id]: {
+                                        ...(prev[place.place_id] ?? reportState),
+                                        reportType: event.target.value as DiscoveryReportType,
+                                      },
+                                    }))
+                                  }
+                                  aria-label={`Report type for ${place.name}`}
+                                  className="mt-1 w-full"
+                                >
+                                  <option value="incorrect_classification">
+                                    Incorrect classification
+                                  </option>
+                                  <option value="missing_ground">Missing ground</option>
+                                  <option value="other">Other</option>
+                                </Select>
+                              </div>
+                              <div>
+                                <label
+                                  htmlFor={`report-details-${place.place_id}`}
+                                  className="block text-xs font-medium text-muted"
+                                >
+                                  Report details
+                                </label>
+                                <Textarea
+                                  id={`report-details-${place.place_id}`}
+                                  value={reportState.details}
+                                  onChange={(event) =>
+                                    setReportByPlace((prev) => ({
+                                      ...prev,
+                                      [place.place_id]: {
+                                        ...(prev[place.place_id] ?? reportState),
+                                        details: event.target.value,
+                                      },
+                                    }))
+                                  }
+                                  aria-label={`Report details for ${place.name}`}
+                                  rows={2}
+                                  className="mt-1"
+                                />
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                loading={reportState.submitting}
+                                disabled={!reportState.details.trim()}
+                                aria-label={`Submit report for ${place.name}`}
+                                onClick={() => submitPlaceReport(place)}
+                              >
+                                Submit report
+                              </Button>
+                              {reportState.result && (
+                                <p role="status" className="text-xs text-accent">
+                                  Report received. {reportState.result}
+                                </p>
+                              )}
+                              {reportState.error && (
+                                <p role="alert" className="text-xs text-danger">
+                                  {reportState.error}
+                                </p>
+                              )}
+                            </div>
+                          )}
+                        </Card>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </Card>
+      )}
+
+      {items.length === 0 && !locationActive ? (
+        <EmptyState
+          headingLevel={2}
+          title="No grounds registered yet"
+          description="Use your location to discover nearby cricket facilities from an external provider, or register grounds in VAYORA to compare them here."
+        />
+      ) : (
+        <>
       <Card className="min-w-0">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -808,6 +1722,8 @@ export function GroundsPage() {
             );
           })}
         </div>
+      )}
+        </>
       )}
     </div>
   );

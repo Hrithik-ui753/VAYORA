@@ -9,7 +9,9 @@ import {
   makeAirQuality,
   makeForecastSlot,
   makeGround,
+  makeNearbyPlaces,
   makeObservedRecord,
+  makePlaceEnvironment,
   makePracticeResult,
   makeScore,
   meta,
@@ -21,6 +23,10 @@ vi.mock("../api", () => ({
   fetchCompare: vi.fn(),
   fetchAirQuality: vi.fn(),
   fetchPracticeWindows: vi.fn(),
+  fetchNearbyPlaces: vi.fn(),
+  fetchGeocodeSearch: vi.fn(),
+  fetchPlaceEnvironment: vi.fn(),
+  reportDiscoveryIssue: vi.fn(),
 }));
 
 vi.mock("../services/locationDiscovery", async (importOriginal) => {
@@ -179,6 +185,18 @@ beforeEach(() => {
   sessionStorage.clear();
   setupApi();
   vi.mocked(location.requestCurrentLocation).mockResolvedValue(userCoords);
+  vi.mocked(api.fetchNearbyPlaces).mockResolvedValue({
+    data: makeNearbyPlaces({ places: [], count: 0 }),
+    meta,
+  });
+  vi.mocked(api.fetchPlaceEnvironment).mockResolvedValue({
+    data: makePlaceEnvironment(),
+    meta,
+  });
+  vi.mocked(api.reportDiscoveryIssue).mockResolvedValue({
+    data: { accepted: true as const, report_type: "other" as const, note: "Report recorded." },
+    meta,
+  });
   vi.mocked(location.reverseGeocode).mockResolvedValue({
     city: "Bengaluru",
     locality: "Indiranagar",
@@ -214,14 +232,16 @@ describe("GroundsPage location discovery", () => {
         "Detected city: Bengaluru · Indiranagar, Karnataka"
       )
     );
-    expect(await screen.findByText("Showing 2 of 2 nearby grounds within 10 km")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 4 of 4 nearby grounds within 50 km")).toBeInTheDocument();
     expect(location.requestCurrentLocation).toHaveBeenCalledTimes(1);
     expect(location.reverseGeocode).toHaveBeenCalledWith(userCoords);
 
-    const detailLinks = screen.getAllByRole("link", { name: /view details/i });
+    const detailLinks = screen.getAllByRole("link", { name: /^.* — view details$/ });
     expect(detailLinks.map((link) => link.getAttribute("href"))).toEqual([
       "/grounds/g-near",
       "/grounds/g-mid",
+      "/grounds/g-far",
+      "/grounds/g-very-far",
     ]);
     expect(screen.getByText("0.9 km away")).toBeInTheDocument();
     expect(screen.getByText("7.6 km away")).toBeInTheDocument();
@@ -231,7 +251,7 @@ describe("GroundsPage location discovery", () => {
     ).toBeInTheDocument();
 
     await waitFor(() =>
-      expect(screen.getByText(/01 Jan 2026, 11:30 IST to 14:30 IST/)).toBeInTheDocument()
+      expect(screen.getAllByText(/01 Jan 2026, 11:30 IST to 14:30 IST/).length).toBeGreaterThan(0)
     );
     expect(screen.getAllByText("142 (fresh)").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Observed 01 Jan 2026, 10:30 IST · CPCB/).length).toBeGreaterThan(0);
@@ -309,7 +329,7 @@ describe("GroundsPage location discovery", () => {
       screen.getByText(/Nearby grounds are still shown using your location/i)
     ).toBeInTheDocument();
     expect(screen.queryByText(/Detected city:/)).not.toBeInTheDocument();
-    expect(await screen.findByText("Showing 2 of 2 nearby grounds within 10 km")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 4 of 4 nearby grounds within 50 km")).toBeInTheDocument();
     expect(screen.getByText("Near Ground")).toBeInTheDocument();
 
     await user.selectOptions(
@@ -317,7 +337,7 @@ describe("GroundsPage location discovery", () => {
       "Mumbai"
     );
     expect(screen.getByText("Mumbai Ground")).toBeInTheDocument();
-    expect(screen.queryByText(/within 10 km/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/within 50 km/)).not.toBeInTheDocument();
   });
 
   it("filters by 5, 10, 25 and 50 km radii and sorts by distance", async () => {
@@ -325,13 +345,23 @@ describe("GroundsPage location discovery", () => {
     renderGrounds();
     await screen.findByText("Near Ground");
     await user.click(screen.getByRole("button", { name: /use my location/i }));
-    await screen.findByText("Showing 2 of 2 nearby grounds within 10 km");
+    await screen.findByText("Showing 4 of 4 nearby grounds within 50 km");
 
     const radius = screen.getByRole("combobox", { name: "Search radius" });
+    expect(within(radius).getAllByRole("option").map((option) => option.getAttribute("value"))).toEqual([
+      "5",
+      "10",
+      "25",
+      "50",
+    ]);
 
     await user.selectOptions(radius, "5");
     expect(screen.getByText("Showing 1 of 1 nearby grounds within 5 km")).toBeInTheDocument();
     expect(screen.queryByText("Mid Ground")).not.toBeInTheDocument();
+
+    await user.selectOptions(radius, "10");
+    expect(screen.getByText("Showing 2 of 2 nearby grounds within 10 km")).toBeInTheDocument();
+    expect(screen.getByText("Mid Ground")).toBeInTheDocument();
 
     await user.selectOptions(radius, "25");
     expect(screen.getByText("Showing 3 of 3 nearby grounds within 25 km")).toBeInTheDocument();
@@ -383,15 +413,22 @@ describe("GroundsPage location discovery", () => {
     await screen.findByText("Mumbai Ground");
     await user.click(screen.getByRole("button", { name: /use my location/i }));
 
-    expect(await screen.findByText("No registered grounds within 10 km")).toBeInTheDocument();
+    expect(await screen.findByText("No registered grounds within 50 km")).toBeInTheDocument();
     expect(screen.getByText(/1 registered ground lacks valid coordinates/i)).toBeInTheDocument();
-    expect(screen.queryByText(/km away/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Maximum radius selected/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Mumbai Ground/)).not.toBeInTheDocument();
 
+    // Smaller filters can be expanded step by step.
+    const radius = screen.getByRole("combobox", { name: "Search radius" });
+    await user.selectOptions(radius, "5");
+    expect(await screen.findByText("No registered grounds within 5 km")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Expand to 10 km" }));
+    expect(await screen.findByText("No registered grounds within 10 km")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Expand to 25 km" }));
     expect(await screen.findByText("No registered grounds within 25 km")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Expand to 50 km" }));
     expect(await screen.findByText("No registered grounds within 50 km")).toBeInTheDocument();
-    expect(screen.getByText(/Maximum radius selected/i)).toBeInTheDocument();
+    expect(screen.queryByText(/km away/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Mumbai Ground/)).not.toBeInTheDocument();
   });
 
@@ -400,7 +437,7 @@ describe("GroundsPage location discovery", () => {
     renderGrounds();
     await screen.findByText("Near Ground");
     await user.click(screen.getByRole("button", { name: /use my location/i }));
-    await screen.findByText("Showing 2 of 2 nearby grounds within 10 km");
+    await screen.findByText("Showing 4 of 4 nearby grounds within 50 km");
     expect(screen.queryByRole("button", { name: /use my location/i })).not.toBeInTheDocument();
 
     await user.selectOptions(
@@ -418,7 +455,7 @@ describe("GroundsPage location discovery", () => {
 
     // Locating again clears the previous manual city filter so nearby results are not hidden.
     await user.click(screen.getByRole("button", { name: /use my location/i }));
-    expect(await screen.findByText("Showing 2 of 2 nearby grounds within 10 km")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 4 of 4 nearby grounds within 50 km")).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: "Filter by city" })).toHaveValue("All");
     expect(screen.getByText("Near Ground")).toBeInTheDocument();
   });
@@ -452,7 +489,7 @@ describe("GroundsPage location discovery", () => {
         "Detected city: Mumbai · Bandra, Maharashtra"
       )
     );
-    expect(await screen.findByText("Showing 1 of 1 nearby grounds within 10 km")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 1 of 1 nearby grounds within 50 km")).toBeInTheDocument();
     const card = screen.getByRole("link", { name: "Mumbai Ground — view details" }).closest("div.relative");
     expect(card).not.toBeNull();
     expect(within(card as HTMLElement).getByText("0.0 km away")).toBeInTheDocument();

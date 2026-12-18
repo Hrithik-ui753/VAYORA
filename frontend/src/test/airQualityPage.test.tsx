@@ -137,6 +137,19 @@ describe("AirQualityPage", () => {
     expect(api.fetchAirQuality).toHaveBeenCalledTimes(2);
   });
 
+  it("labels forecast units and exposes sr-only pollutant values", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByText(/Forecast concentration unit: µg\/m³/)).toBeInTheDocument());
+    expect(screen.getByRole("list", { name: "Modelled forecast pollutant values" })).toHaveTextContent(
+      "PM2.5 48.5 µg/m³"
+    );
+    expect(
+      screen.getByRole("img", {
+        name: /Modelled hourly forecast chart for PM2.5 and PM10 at Alpha Ground, 1 hourly slots, times in IST/i,
+      })
+    ).toBeInTheDocument();
+  });
+
   it("hides the previous ground's data while a newly selected ground is loading or fails", async () => {
     vi.mocked(api.fetchGrounds).mockResolvedValue({
       data: {

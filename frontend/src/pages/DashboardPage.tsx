@@ -49,8 +49,9 @@ interface DashboardData {
   meta: { data_mode: string } | null;
 }
 
-const kpiCardClass =
-  "relative flex min-w-0 flex-col transition-colors hover:border-accent/50 focus-within:ring-2 focus-within:ring-accent/30";
+// KPI cards are deliberately subdued: the primary visual focus is the best
+// practice opportunity, not a row of competing large-value KPIs.
+const kpiCardClass = "relative flex min-w-0 flex-col";
 
 export function DashboardPage() {
   const auth = useAuth();
@@ -196,7 +197,7 @@ export function DashboardPage() {
       scoreSource
         .filter((s) => s.available !== false && s.score !== null)
         .map((s) => ({
-          name: s.ground_name.replace(" (Demo)", "").replace("Sample Turf Ground ", "G"),
+          name: s.ground_name,
           score: s.score,
         })),
     [scoreSource]
@@ -349,12 +350,12 @@ export function DashboardPage() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-emphasis="secondary" aria-label="Secondary KPI summary">
         <Card padding="sm" className={kpiCardClass}>
           <p className="text-xs font-medium uppercase tracking-wide text-muted">Ground Intelligence Score</p>
           {topScoreAvailable && topScore ? (
             <>
-              <p className="mt-2 text-2xl font-bold tabular text-ink">
+              <p className="mt-2 text-xl font-semibold tabular text-ink-soft">
                 {formatNumber(topScore.score)}
                 <span className="text-sm font-medium text-muted"> / 100</span>
               </p>
@@ -376,7 +377,7 @@ export function DashboardPage() {
             </>
           ) : (
             <>
-              <p className="mt-2 text-2xl font-bold text-ink">Not available</p>
+              <p className="mt-2 text-xl font-semibold text-ink-soft">Not available</p>
               <p className="text-xs text-muted">No usable data for a comparative score.</p>
               <Link
                 to="/grounds"
@@ -390,7 +391,7 @@ export function DashboardPage() {
 
         <Card padding="sm" className={kpiCardClass}>
           <p className="text-xs font-medium uppercase tracking-wide text-muted">Observed CPCB AQI</p>
-          <p className="mt-2 text-2xl font-bold tabular text-ink">
+          <p className="mt-2 text-xl font-semibold tabular text-ink-soft">
             {observedAvailable && airQuality?.observed.record
               ? formatNumber(airQuality.observed.record.cpcb_aqi, 0)
               : "—"}
@@ -420,7 +421,7 @@ export function DashboardPage() {
 
         <Card padding="sm" className={kpiCardClass}>
           <p className="text-xs font-medium uppercase tracking-wide text-muted">Modelled forecast</p>
-          <p className="mt-2 text-2xl font-bold text-ink">
+          <p className="mt-2 text-xl font-semibold text-ink-soft">
             {forecastAvailable && airQuality
               ? `${airQuality.forecast.slot_count} hourly slots`
               : "Unavailable"}
@@ -454,7 +455,7 @@ export function DashboardPage() {
 
         <Card padding="sm" className={kpiCardClass}>
           <p className="text-xs font-medium uppercase tracking-wide text-muted">Practice opportunities</p>
-          <p className="mt-2 text-2xl font-bold tabular text-ink">
+          <p className="mt-2 text-xl font-semibold tabular text-ink-soft">
             {practice ? practice.best_windows.length : "—"}
           </p>
           <p className="break-anywhere text-xs text-muted">
@@ -531,91 +532,99 @@ export function DashboardPage() {
       )}
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="min-w-0">
-          <CardHeader
-            title="Best practice opportunity"
-            description={
-              practice?.ground_name
-                ? `Top ranked window for ${practice.ground_name} from the backend.`
-                : "Top ranked window from the backend."
-            }
-          />
-          {bestWindow ? (
-            <div className="space-y-3">
-              <div className="rounded-md border-2 border-accent bg-accent-soft/40 p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-medium uppercase tracking-wide text-accent">Best window</p>
-                  <Badge tone={confidenceTone(bestWindow.confidence.confidence_level)}>
-                    Confidence: {confidenceLabel(bestWindow.confidence.confidence_level)}
-                  </Badge>
+        <section
+          data-primary-focus="best-practice-opportunity"
+          aria-labelledby="best-practice-heading"
+          className="min-w-0"
+        >
+          <Card className="min-w-0 shadow-md ring-1 ring-accent/30">
+            <CardHeader
+              titleId="best-practice-heading"
+              title="Best practice opportunity"
+              description={
+                practice?.ground_name
+                  ? `Top ranked window for ${practice.ground_name} from the backend.`
+                  : "Top ranked window from the backend."
+              }
+              action={<Badge tone="success">Primary focus</Badge>}
+            />
+            {bestWindow ? (
+              <div className="space-y-3">
+                <div className="rounded-md border-2 border-accent bg-accent-soft/40 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium uppercase tracking-wide text-accent">Best window</p>
+                    <Badge tone={confidenceTone(bestWindow.confidence.confidence_level)}>
+                      Confidence: {confidenceLabel(bestWindow.confidence.confidence_level)}
+                    </Badge>
+                  </div>
+                  <p className="mt-2 text-lg font-semibold text-ink">
+                    {formatDate(bestWindow.start)} to {formatDate(bestWindow.end)}
+                  </p>
+                  <p className="text-sm text-muted">Duration: {bestWindow.hourly_slot_count} hours</p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted">Score</p>
+                      <p className="mt-1 text-2xl font-bold tabular text-ink">{formatNumber(bestWindow.score)}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted">Rank</p>
+                      <p className="mt-1 text-2xl font-bold tabular text-ink">{bestWindow.rank}</p>
+                    </div>
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted">Confidence score</p>
+                      <p className="mt-1 text-2xl font-bold tabular text-ink">
+                        {formatNumber(bestWindow.confidence.confidence_score)}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-3 text-sm text-muted">{bestWindow.explanation}</p>
+                  {bestWindow.warnings?.length > 0 && (
+                    <ul className="mt-2 list-disc pl-5 text-xs text-muted">
+                      {bestWindow.warnings.map((w: string) => (
+                        <li key={w}>{w}</li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
-                <p className="mt-2 text-lg font-semibold text-ink">
-                  {formatDate(bestWindow.start)} to {formatDate(bestWindow.end)}
+                <p className="text-xs text-muted">
+                  This is a comparatively better environmental planning window, not a medical safety guarantee.
                 </p>
-                <p className="text-sm text-muted">Duration: {bestWindow.hourly_slot_count} hours</p>
-                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                {practice?.best_windows && practice.best_windows.length > 1 && (
                   <div>
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted">Score</p>
-                    <p className="mt-1 text-2xl font-bold tabular text-ink">{formatNumber(bestWindow.score)}</p>
+                    <p className="text-xs font-medium uppercase tracking-wide text-muted">Alternative windows</p>
+                    <ul className="mt-2 space-y-2 text-sm">
+                      {practice.best_windows.slice(1).map((w) => (
+                        <li key={w.window_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0">
+                          <span className="text-ink">{formatDate(w.start)} to {formatDate(w.end)}</span>
+                          <Badge tone={confidenceTone(w.confidence.confidence_level)}>{formatNumber(w.score)}</Badge>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted">Rank</p>
-                    <p className="mt-1 text-2xl font-bold tabular text-ink">{bestWindow.rank}</p>
-                  </div>
-                  <div>
-                    <p className="text-xs font-medium uppercase tracking-wide text-muted">Confidence score</p>
-                    <p className="mt-1 text-2xl font-bold tabular text-ink">
-                      {formatNumber(bestWindow.confidence.confidence_score)}
-                    </p>
-                  </div>
-                </div>
-                <p className="mt-3 text-sm text-muted">{bestWindow.explanation}</p>
-                {bestWindow.warnings?.length > 0 && (
-                  <ul className="mt-2 list-disc pl-5 text-xs text-muted">
-                    {bestWindow.warnings.map((w: string) => (
-                      <li key={w}>{w}</li>
+                )}
+                {practice?.limitations && practice.limitations.length > 0 && (
+                  <ul className="list-disc pl-5 text-xs text-muted">
+                    {practice.limitations.map((l) => (
+                      <li key={l}>{l}</li>
                     ))}
                   </ul>
                 )}
+                <Link
+                  to={`/practice-windows?ground=${practice?.ground_id ?? topScore?.ground_id ?? ""}`}
+                  className="inline-flex items-center gap-1 py-1 text-sm font-medium text-accent hover:underline"
+                >
+                  Open full practice windows
+                </Link>
               </div>
-              <p className="text-xs text-muted">
-                This is a comparatively better environmental planning window, not a medical safety guarantee.
-              </p>
-              {practice?.best_windows && practice.best_windows.length > 1 && (
-                <div>
-                  <p className="text-xs font-medium uppercase tracking-wide text-muted">Alternative windows</p>
-                  <ul className="mt-2 space-y-2 text-sm">
-                    {practice.best_windows.slice(1).map((w) => (
-                      <li key={w.window_id} className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2 last:border-0">
-                        <span className="text-ink">{formatDate(w.start)} to {formatDate(w.end)}</span>
-                        <Badge tone={confidenceTone(w.confidence.confidence_level)}>{formatNumber(w.score)}</Badge>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              {practice?.limitations && practice.limitations.length > 0 && (
-                <ul className="list-disc pl-5 text-xs text-muted">
-                  {practice.limitations.map((l) => (
-                    <li key={l}>{l}</li>
-                  ))}
-                </ul>
-              )}
-              <Link
-                to={`/practice-windows?ground=${practice?.ground_id ?? topScore?.ground_id ?? ""}`}
-                className="inline-flex items-center gap-1 py-1 text-sm font-medium text-accent hover:underline"
-              >
-                Open full practice windows
-              </Link>
-            </div>
-          ) : (
-            <EmptyState
-              title="No practice window available"
-              description="No usable forecast windows were returned."
-              icon={<Target className="h-8 w-8" aria-hidden="true" />}
-            />
-          )}
-        </Card>
+            ) : (
+              <EmptyState
+                title="No practice window available"
+                description="No usable forecast windows were returned."
+                icon={<Target className="h-8 w-8" aria-hidden="true" />}
+              />
+            )}
+          </Card>
+        </section>
 
         <Card className="min-w-0">
           <CardHeader
@@ -626,6 +635,7 @@ export function DashboardPage() {
                 : "Chronological hourly suitability for the top ground (times in IST)."
             }
           />
+          <p className="mb-2 text-xs font-medium text-muted">Hourly suitability unit: /100 · times in IST</p>
           <div className="overflow-x-auto">
             <div
               className="flex h-28 items-end gap-1"
@@ -758,6 +768,7 @@ export function DashboardPage() {
 
       <Card className="min-w-0">
         <CardHeader title="Ground ranking" description="Comparative planning scores." />
+        <p className="mb-2 text-xs font-medium text-muted">Ground score unit: /100 · comparative planning indicator</p>
         {chartData.length > 0 ? (
           <div className="overflow-x-auto">
             <div
@@ -769,9 +780,13 @@ export function DashboardPage() {
                 <BarChart data={chartData} margin={{ top: 16, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#d9dde3" />
                   <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                  <YAxis
+                    domain={[0, 100]}
+                    tick={{ fontSize: 11 }}
+                    label={{ value: "/100", angle: -90, position: "insideLeft", fontSize: 10 }}
+                  />
                   <Tooltip cursor={{ fill: "#f6f7f9" }} />
-                  <Bar dataKey="score" fill="#1f7a4d" radius={[4, 4, 0, 0]}>
+                  <Bar dataKey="score" fill="#1f7a4d" radius={[4, 4, 0, 0]} unit=" / 100">
                     <LabelList dataKey="score" position="top" fontSize={10} fill="#0b1220" />
                   </Bar>
                 </BarChart>

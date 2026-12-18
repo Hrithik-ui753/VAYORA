@@ -13,12 +13,98 @@ import type {
   HistoricalWindCloudWindow,
   HistoricalWindDirection,
   HistoricalWindowLabel,
+  NearbyPlacesResult,
   ObservedAQIRecord,
+  PlaceEnvironmentResult,
+  DiscoveredPlace,
   PracticeWindow,
   PracticeWindowsResult,
 } from "../types";
 
 export const meta = { request_id: "test-request", data_mode: "mock" as const, generated_at: "2026-01-01T00:00:00Z" };
+
+export function makeDiscoveredPlace(overrides: Partial<DiscoveredPlace> = {}): DiscoveredPlace {
+  return {
+    place_id: "p1",
+    provider: "overpass",
+    source_id: "node/1",
+    name: "Community Cricket Ground",
+    latitude: 12.98,
+    longitude: 77.5946,
+    address: "1 Pitch Road",
+    city: "Bengaluru",
+    district: "Bengaluru Urban",
+    classification: "confirmed_cricket",
+    kind: "cricket_ground",
+    classification_reasons: ["Name mentions cricket and a ground."],
+    types: ["leisure=pitch", "sport=cricket"],
+    source_url: "https://www.openstreetmap.org/node/1",
+    attribution: "© OpenStreetMap contributors",
+    distance_km: 0.9,
+    is_registered: false,
+    matched_ground_id: null,
+    registration_status: "discovered_externally",
+    environmental_intelligence: {
+      status: "not_checked",
+      reason: null,
+      note: "Environmental data has not been checked for this place.",
+    },
+    limitations: ["Classification is automated and not verified by VAYORA."],
+    ...overrides,
+  };
+}
+
+export function makeNearbyPlaces(overrides: Partial<NearbyPlacesResult> = {}): NearbyPlacesResult {
+  return {
+    latitude: 12.9716,
+    longitude: 77.5946,
+    radius_km: 50,
+    count: 1,
+    provider: {
+      name: "overpass_osm",
+      status: "available",
+      reason: null,
+      attribution: "© OpenStreetMap contributors",
+      warnings: [],
+    },
+    search_terms: ["cricket ground", "cricket academy", "cricket practice nets"],
+    places: [makeDiscoveredPlace()],
+    coverage_note: "Coverage depends on OpenStreetMap contributor data and may be incomplete.",
+    notes: ["Classification is automated and should be treated as unverified."],
+    ...overrides,
+  };
+}
+
+export function makePlaceEnvironment(overrides: Partial<PlaceEnvironmentResult> = {}): PlaceEnvironmentResult {
+  return {
+    latitude: 12.98,
+    longitude: 77.5946,
+    status: "available",
+    reason: null,
+    station: {
+      station_id: "station-1",
+      station_name: "Central Monitoring Station",
+      distance_km: 2.5,
+      city: "Bengaluru",
+    },
+    observed: {
+      available: true,
+      record: { cpcb_aqi: 142, observed_at: "2026-01-01T05:00:00Z" },
+      warnings: [],
+      note: "Observed station reading, not a modelled value.",
+    },
+    forecast: {
+      available: true,
+      slot_count: 24,
+      is_mock: true,
+      source: "Open-Meteo",
+      fetched_at: "2026-01-01T05:00:00Z",
+      warnings: [],
+    },
+    note: "Observed station readings and modelled forecast slots are shown separately.",
+    ...overrides,
+  };
+}
 
 export function makeGround(overrides: Partial<Ground> = {}): Ground {
   return {

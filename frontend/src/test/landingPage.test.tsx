@@ -39,4 +39,16 @@ describe("LandingPage", () => {
     expect(screen.getByRole("link", { name: "Browse grounds" })).toHaveAttribute("href", "/grounds");
     expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
   });
+
+  it("labels the synthetic preview as an illustration, not live results", () => {
+    renderPage();
+    expect(screen.getByText(/visual illustration · synthetic preview/i)).toBeInTheDocument();
+    expect(screen.getByText(/illustration only — these are not live results/i)).toBeInTheDocument();
+    expect(screen.getByText(/illustrative synthetic demo only/i)).toBeInTheDocument();
+  });
+
+  it("states the rule-based explanation once instead of repeating disclaimers", () => {
+    renderPage();
+    expect(screen.getAllByText(/deterministic, rule-based logic/).length).toBe(1);
+  });
 });

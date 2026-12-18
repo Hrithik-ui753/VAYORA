@@ -52,6 +52,20 @@ def apply_stack_outputs(settings: Any, outputs: dict[str, str]) -> Any:
     return settings
 
 
+def is_demo_seed(data: dict[str, Any], path: Path) -> bool:
+    """Detect demo/synthetic markers so example grounds never enter a live registry."""
+    if "grounds.seed.json" in path.name:
+        return True
+    for item in data.get("grounds", []) or []:
+        if not isinstance(item, dict):
+            continue
+        for key in ("ground_name", "address", "ground_id"):
+            value = str(item.get(key) or "")
+            if "demo" in value.lower() or "sample turf" in value.lower():
+                return True
+    return False
+
+
 def _read_stack_outputs(stack_name: str, region: str | None = None) -> dict[str, str]:
     import boto3
 
@@ -86,6 +100,11 @@ def main() -> int:
         default=None,
         help="CloudFormation stack name. Table and topic names are read from its outputs.",
     )
+    parser.add_argument(
+        "--allow-demo",
+        action="store_true",
+        help="Explicitly allow a seed file marked as demo data (local development only).",
+    )
     args = parser.parse_args()
 
     seed_path = Path(args.file)
@@ -96,6 +115,18 @@ def main() -> int:
         return 2
 
     settings = get_settings()
+    if settings.deployed and is_demo_seed(data, seed_path) and not args.allow_demo:
+        print(
+            json.dumps(
+                {
+                    "error": (
+                        "Refusing to seed demo-marked grounds in a deployed environment. "
+                        "Use a curated real-ground file or pass --allow-demo only for local development."
+                    )
+                }
+            )
+        )
+        return 2
     if args.stack_name:
         outputs = _read_stack_outputs(args.stack_name, settings.aws_region)
         apply_stack_outputs(settings, outputs)

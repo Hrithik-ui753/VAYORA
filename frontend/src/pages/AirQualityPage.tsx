@@ -205,6 +205,9 @@ export function AirQualityPage() {
                       {formatNumber(aq.forecast.data_age_minutes, 0)} min old · fetched {formatDate(aq.forecast.fetched_at)}
                     </span>
                   </div>
+                  <p className="mb-2 text-xs font-medium text-muted">
+                    Forecast concentration unit: µg/m³ · times in IST
+                  </p>
                   <div className="overflow-x-auto">
                     <div
                       className="h-48 min-w-[300px]"
@@ -215,15 +218,25 @@ export function AirQualityPage() {
                         <LineChart data={chartData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#d9dde3" />
                           <XAxis dataKey="hour" tick={{ fontSize: 10 }} label={{ value: "IST", position: "insideBottomRight", offset: -2, fontSize: 10 }} />
-                          <YAxis tick={{ fontSize: 10 }} />
+                          <YAxis
+                            tick={{ fontSize: 10 }}
+                            label={{ value: "µg/m³", angle: -90, position: "insideLeft", fontSize: 10 }}
+                          />
                           <Tooltip />
-                          <Line type="monotone" dataKey="pm2_5" stroke="#1f7a4d" strokeWidth={2} dot={false} name="PM2.5 (µg/m³)" connectNulls={false} />
-                          <Line type="monotone" dataKey="pm10" stroke="#1e40af" strokeWidth={2} dot={false} name="PM10 (µg/m³)" connectNulls={false} />
+                          <Line type="monotone" dataKey="pm2_5" stroke="#1f7a4d" strokeWidth={2} dot={false} name="PM2.5" unit=" µg/m³" connectNulls={false} />
+                          <Line type="monotone" dataKey="pm10" stroke="#1e40af" strokeWidth={2} dot={false} name="PM10" unit=" µg/m³" connectNulls={false} />
                           <Legend />
                         </LineChart>
                       </ResponsiveContainer>
                     </div>
                   </div>
+                  <ul className="sr-only" aria-label="Modelled forecast pollutant values">
+                    {chartData.map((slot) => (
+                      <li key={slot.hour}>
+                        {slot.hour} IST: PM2.5 {formatNumber(slot.pm2_5)} µg/m³, PM10 {formatNumber(slot.pm10)} µg/m³
+                      </li>
+                    ))}
+                  </ul>
                 </>
               ) : (
                 <EmptyState

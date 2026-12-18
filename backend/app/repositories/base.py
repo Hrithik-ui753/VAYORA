@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Generic, TypeVar
 
 from app.models.air_quality import ForecastSeries, ForecastSnapshotRecord, ObservedAQIRecord
+from app.models.discovery import DiscoveredGround
 from app.models.ground import Ground
 from app.models.practice_session import PracticeSession
 from app.models.recommendation import NotificationSubscription
@@ -34,6 +35,26 @@ class Repository(ABC):
 
     @abstractmethod
     def list_grounds(self, city: str | None = None) -> list[Ground]: ...
+
+    # Discovered grounds (verification lifecycle)
+    @abstractmethod
+    def put_discovered_ground(self, record: DiscoveredGround, *, overwrite: bool = False) -> bool: ...
+
+    @abstractmethod
+    def get_discovered_ground(self, discovery_id: str) -> DiscoveredGround | None: ...
+
+    @abstractmethod
+    def list_discovered_grounds(
+        self,
+        *,
+        status: str | None = None,
+        limit: int = 100,
+    ) -> list[DiscoveredGround]: ...
+
+    @abstractmethod
+    def update_discovered_ground(
+        self, record: DiscoveredGround, *, expected_version: int
+    ) -> bool: ...
 
     # Forecasts
     @abstractmethod

@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     # Local development keeps interactive docs. Deployed stages pass ENABLE_API_DOCS=false.
     enable_api_docs: bool | None = None
-    cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:8000"
+    cors_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:8000"
     # Cognito User Pool authentication. When both values are set, JWT bearer
     # tokens are required on protected endpoints.
     cognito_region: str = "ap-south-1"
@@ -70,6 +70,8 @@ class Settings(BaseSettings):
     http_max_attempts: int = Field(default=3, ge=1, le=8)
     http_backoff_base_seconds: float = Field(default=0.5, ge=0)
     http_backoff_max_seconds: float = Field(default=8.0, ge=0)
+    # Optional jitter added to HTTP retry delays. Zero keeps deterministic delays.
+    http_backoff_jitter_seconds: float = Field(default=0.0, ge=0, le=8.0)
     forecast_hours: int = Field(default=48, ge=6, le=48)
     forecast_ttl_hours: int = Field(default=168, ge=1)
     # Dated forecast-run snapshots are kept for evaluation/backtesting. They share
@@ -90,6 +92,22 @@ class Settings(BaseSettings):
     cpcb_limit: int = Field(default=100, ge=1, le=1000)
     cpcb_max_pages: int = Field(default=10, ge=1, le=100)
     cpcb_timeout_seconds: float = Field(default=15.0, gt=0)
+
+    # External cricket-facility discovery via OpenStreetMap Overpass API.
+    # "none" disables external discovery explicitly; "overpass" is the primary
+    # provider. Maximum search radius is fixed at 50 km in the discovery service.
+    places_provider: Literal["none", "overpass"] = "overpass"
+    overpass_base_url: str = "https://overpass-api.de/api/interpreter"
+    # Optional configurable second endpoint for failover when the primary fails.
+    overpass_fallback_base_url: str | None = None
+    overpass_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Temporary cooldown after repeated Overpass failures. This is fail-closed:
+    # during cooldown the provider reports unavailable instead of sending traffic.
+    overpass_failure_threshold: int = Field(default=3, ge=1, le=20)
+    overpass_cooldown_seconds: float = Field(default=30.0, ge=0, le=600)
+    places_cache_ttl_seconds: float = Field(default=300.0, ge=0)
+    places_max_results: int = Field(default=40, ge=1, le=100)
+    places_report_max_length: int = Field(default=1000, ge=1, le=5000)
 
     # Ground comparison weights (product-design weights, not health thresholds).
     weight_observed: float = Field(default=0.40, ge=0)
@@ -158,6 +176,12 @@ class Settings(BaseSettings):
                 raise ValueError("CORS origins must be explicitly configured in deployed environments.")
             if any("*" in origin for origin in origins):
                 raise ValueError("Wildcard CORS origins are not allowed in deployed environments.")
+            # Production must never silently serve synthetic forecasts, observations,
+            # or auto-seeded sample grounds. Fail startup closed if env is missing.
+            if self.mock_mode:
+                raise ValueError("MOCK_MODE must be false in deployed environments.")
+            if self.auto_seed_mock:
+                raise ValueError("AUTO_SEED_MOCK must be false in deployed environments.")
         return self
 
     @property
@@ -232,6 +256,19 @@ class Settings(BaseSettings):
         if self.cpcb_secret_provider == "env":
             return bool(self.cpcb_api_key_value)
         return bool(self.cpcb_secret_name_value)
+
+    @property
+    def overpass_fallback_url_value(self) -> str | None:
+        value = (self.overpass_fallback_base_url or "").strip()
+        return value or None
+
+    @property
+    def places_credentials_configured(self) -> bool:
+        """True only when the selected places provider is fully configured."""
+        if self.places_provider == "overpass":
+            return bool((self.overpass_base_url or "").strip())
+        return False
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

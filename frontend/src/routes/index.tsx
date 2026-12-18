@@ -11,10 +11,13 @@ const GroundsPage = lazy(() => import("../pages/GroundsPage").then((m) => ({ def
 const GroundDetailPage = lazy(() => import("../pages/GroundDetailPage").then((m) => ({ default: m.GroundDetailPage })));
 const ComparePage = lazy(() => import("../pages/ComparePage").then((m) => ({ default: m.ComparePage })));
 const AirQualityPage = lazy(() => import("../pages/AirQualityPage").then((m) => ({ default: m.AirQualityPage })));
+const EnvironmentalCoveragePage = lazy(() => import("../pages/EnvironmentalCoveragePage").then((m) => ({ default: m.EnvironmentalCoveragePage })));
+const ForecastAccuracyPage = lazy(() => import("../pages/ForecastAccuracyPage").then((m) => ({ default: m.ForecastAccuracyPage })));
 const PracticeWindowsPage = lazy(() => import("../pages/PracticeWindowsPage").then((m) => ({ default: m.PracticeWindowsPage })));
 const RecommendationsPage = lazy(() => import("../pages/RecommendationsPage").then((m) => ({ default: m.RecommendationsPage })));
 const NotificationsPage = lazy(() => import("../pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const PracticeSessionsPage = lazy(() => import("../pages/PracticeSessionsPage").then((m) => ({ default: m.PracticeSessionsPage })));
+const AdminGroundVerificationPage = lazy(() => import("../pages/AdminGroundVerificationPage").then((m) => ({ default: m.AdminGroundVerificationPage })));
 const LoginPage = lazy(() => import("../pages/LoginPage").then((m) => ({ default: m.LoginPage })));
 
 function PageFallback() {
@@ -88,10 +91,13 @@ const router = createBrowserRouter([
           { path: "grounds/:groundId", element: <Suspense fallback={<PageFallback />}><GroundDetailPage /></Suspense> },
           { path: "compare", element: <Suspense fallback={<PageFallback />}><ComparePage /></Suspense> },
           { path: "air-quality", element: <Suspense fallback={<PageFallback />}><AirQualityPage /></Suspense> },
+          { path: "environmental-coverage", element: <Suspense fallback={<PageFallback />}><EnvironmentalCoveragePage /></Suspense> },
+          { path: "forecast-accuracy", element: <Suspense fallback={<PageFallback />}><ForecastAccuracyPage /></Suspense> },
           { path: "practice-windows", element: <Suspense fallback={<PageFallback />}><PracticeWindowsPage /></Suspense> },
           { path: "recommendations", element: <Suspense fallback={<PageFallback />}><RecommendationsPage /></Suspense> },
           { path: "practice-sessions", element: <Suspense fallback={<PageFallback />}><PracticeSessionsPage /></Suspense> },
           { path: "notifications", element: <Suspense fallback={<PageFallback />}><NotificationsPage /></Suspense> },
+          { path: "admin/grounds/verification", element: <Suspense fallback={<PageFallback />}><AdminGroundVerificationPage /></Suspense> },
         ],
       },
       { path: "login", element: <Suspense fallback={<PageFallback />}><LoginPage /></Suspense> },

@@ -240,7 +240,7 @@ class IngestionService:
                 result["observed"] = {"status": "not_configured", "message": exc.message}
                 logger.info(
                     "observed_not_configured",
-                    extra={"event": "observed_not_configured", "ground_id": ground.ground_id, "message": exc.message},
+                    extra={"event": "observed_not_configured", "ground_id": ground.ground_id, "provider_message": exc.message},
                 )
             else:
                 result["observed"] = {"status": "failed", "error": exc.to_dict()}

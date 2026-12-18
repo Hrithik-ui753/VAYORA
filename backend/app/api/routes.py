@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Path, Query, Request, status
+from pydantic import BaseModel, Field
 
 from app.api.auth import require_admin_user, require_authenticated_user
 from app.errors import AppError, BadRequestError
 from app.models.ground import GROUND_ID_PATTERN, GroundCreate
+from app.models.discovery import DISCOVERY_ID_PATTERN, DiscoveredGround
+from app.models.places import DiscoveryReportRequest
+from app.services.geocoding import search_locations
 from app.models.practice_session import (
     SESSION_ID_PATTERN,
     PracticeReplanConfirmRequest,
@@ -18,6 +22,19 @@ from app.utils.datetime_utils import parse_iso, to_iso, utc_now
 from app.utils.response import success_response
 
 router = APIRouter()
+
+
+class VerificationActionRequest(BaseModel):
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class RegisterDiscoveredRequest(BaseModel):
+    ground_name: str = Field(min_length=1, max_length=120)
+    city: str = Field(min_length=1, max_length=80)
+    latitude: float
+    longitude: float
+    address: str = Field(min_length=1, max_length=300)
+    ground_id: str | None = Field(default=None, min_length=2, max_length=64, pattern=GROUND_ID_PATTERN.pattern)
 
 
 def _container(request: Request):
@@ -177,11 +194,190 @@ def compare_grounds(
     return success_response(request, result.model_dump(mode="json"))
 
 
+@router.get("/grounds/discovered", tags=["discovery"], summary="List discovered facilities (public subset)")
+def list_discovered_grounds(
+    request: Request,
+    status: str | None = Query(default=None, max_length=40),
+):
+    container = _container(request)
+    records = container.ground_verification_service.list_discovered(status=status)
+    # Public view: no verification notes or admin details.
+    public = []
+    for record in records:
+        data = record.model_dump(mode="json")
+        data.pop("verification_notes", None)
+        data.pop("verified_by", None)
+        public.append(data)
+    return success_response(request, {"count": len(public), "facilities": public})
+
+
+@router.get("/admin/grounds/discovered", tags=["admin"], summary="List discovered facilities for verification")
+def admin_list_discovered_grounds(
+    request: Request,
+    status: str | None = Query(default=None, max_length=40),
+):
+    require_admin_user(request)
+    container = _container(request)
+    records = container.ground_verification_service.list_discovered(status=status)
+    return success_response(
+        request, {"count": len(records), "facilities": [r.model_dump(mode="json") for r in records]}
+    )
+
+
+@router.get("/admin/grounds/discovered/{discovery_id}", tags=["admin"], summary="Get one discovered facility")
+def admin_get_discovered_ground(request: Request, discovery_id: str = Path(..., pattern=DISCOVERY_ID_PATTERN.pattern)):
+    require_admin_user(request)
+    container = _container(request)
+    record = container.ground_verification_service.get_discovered(discovery_id)
+    return success_response(request, record.model_dump(mode="json"))
+
+
+@router.post("/admin/grounds/discovered/{discovery_id}/verify", tags=["admin"], summary="Verify a discovered facility")
+def admin_verify_discovered_ground(
+    request: Request,
+    discovery_id: str = Path(..., pattern=DISCOVERY_ID_PATTERN.pattern),
+    payload: VerificationActionRequest | None = None,
+):
+    user = require_admin_user(request)
+    admin_sub = user.sub if user is not None else "local"
+    container = _container(request)
+    record = container.ground_verification_service.verify(
+        discovery_id, admin_sub=admin_sub, notes=(payload.notes if payload else None)
+    )
+    return success_response(request, record.model_dump(mode="json"))
+
+
+@router.post("/admin/grounds/discovered/{discovery_id}/reject", tags=["admin"], summary="Reject a discovered facility")
+def admin_reject_discovered_ground(
+    request: Request,
+    discovery_id: str = Path(..., pattern=DISCOVERY_ID_PATTERN.pattern),
+    payload: VerificationActionRequest | None = None,
+):
+    user = require_admin_user(request)
+    admin_sub = user.sub if user is not None else "local"
+    container = _container(request)
+    record = container.ground_verification_service.reject(
+        discovery_id, admin_sub=admin_sub, notes=(payload.notes if payload else None)
+    )
+    return success_response(request, record.model_dump(mode="json"))
+
+
+@router.post(
+    "/admin/grounds/discovered/{discovery_id}/request-information",
+    tags=["admin"],
+    summary="Request more information for a discovered facility",
+)
+def admin_request_information_discovered_ground(
+    request: Request,
+    discovery_id: str = Path(..., pattern=DISCOVERY_ID_PATTERN.pattern),
+    payload: VerificationActionRequest | None = None,
+):
+    user = require_admin_user(request)
+    admin_sub = user.sub if user is not None else "local"
+    container = _container(request)
+    record = container.ground_verification_service.request_information(
+        discovery_id, admin_sub=admin_sub, notes=(payload.notes if payload else None)
+    )
+    return success_response(request, record.model_dump(mode="json"))
+
+
+@router.post(
+    "/admin/grounds/discovered/{discovery_id}/register",
+    tags=["admin"],
+    summary="Register a verified discovered facility",
+    status_code=status.HTTP_201_CREATED,
+)
+def admin_register_discovered_ground(
+    request: Request,
+    payload: RegisterDiscoveredRequest,
+    discovery_id: str = Path(..., pattern=DISCOVERY_ID_PATTERN.pattern),
+):
+    user = require_admin_user(request)
+    admin_sub = user.sub if user is not None else "local"
+    container = _container(request)
+    ground = container.ground_verification_service.register(
+        discovery_id, admin_sub=admin_sub, ground_payload=payload.model_dump()
+    )
+    return success_response(
+        request,
+        ground.model_dump(mode="json"),
+        status_code=status.HTTP_201_CREATED,
+        message="Ground registered.",
+    )
+
 @router.get("/grounds/{ground_id}", tags=["grounds"], summary="Get one registered ground")
 def get_ground(request: Request, ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern)):
     container = _container(request)
     ground = container.ground_service.get_ground(ground_id)
     return success_response(request, ground.model_dump(mode="json"))
+
+
+@router.get(
+    "/places/nearby",
+    tags=["discovery"],
+    summary="Discover external cricket facilities near actual coordinates",
+)
+def discover_nearby_places(
+    request: Request,
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    radius_km: float = Query(
+        default=50.0,
+        description="Search radius in km: one of 5, 10, 25 or 50 (default 50, maximum 50)",
+    ),
+    query: str | None = Query(default=None, max_length=120),
+):
+    container = _container(request)
+    result = container.discovery_service.nearby_places(
+        latitude, longitude, radius_km, query=(query or "").strip() or None
+    )
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.get(
+    "/places/environment",
+    tags=["discovery"],
+    summary="Environmental intelligence for an external facility's own coordinates",
+)
+def get_place_environment(
+    request: Request,
+    latitude: float = Query(..., ge=-90, le=90),
+    longitude: float = Query(..., ge=-180, le=180),
+    name: str | None = Query(default=None, max_length=120),
+    city: str | None = Query(default=None, max_length=80),
+):
+    container = _container(request)
+    result = container.discovery_service.environment(
+        latitude,
+        longitude,
+        name=(name or "").strip() or None,
+        city=(city or "").strip() or None,
+    )
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.post(
+    "/places/reports",
+    tags=["discovery"],
+    summary="Report an incorrect external facility classification or a missing ground",
+)
+def report_place_issue(request: Request, payload: DiscoveryReportRequest):
+    container = _container(request)
+    result = container.discovery_service.report_issue(payload)
+    return success_response(request, result.model_dump(mode="json"))
+
+
+@router.get(
+    "/geocode/search",
+    tags=["discovery"],
+    summary="Forward geocode a city or place name to coordinates",
+)
+def geocode_search(
+    request: Request,
+    q: str = Query(..., min_length=2, max_length=120, description="City, locality, area or place name"),
+):
+    results = search_locations(q)
+    return success_response(request, {"query": q.strip(), "results": results})
 
 
 def _parse_history_timestamp(value: str | None, name: str):
@@ -231,6 +427,193 @@ def get_air_quality_history(
     data = container.intelligence_service.get_air_quality_history(
         ground, start=start_dt, end=end_dt, limit=limit, cursor=cursor
     )
+    return success_response(request, data)
+
+
+@router.get(
+    "/environmental-coverage/{ground_id}",
+    tags=["environmental-coverage"],
+    summary="Environmental coverage and data trust for a registered ground",
+)
+def get_environmental_coverage(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    forecast_horizon_hours: int = Query(default=48, ge=1, le=48),
+    historical_range_days: int = Query(default=30, ge=1, le=365),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    data = container.environmental_coverage_service.assess_ground(
+        ground,
+        forecast_horizon_hours=forecast_horizon_hours,
+        historical_range_days=historical_range_days,
+    )
+    return success_response(request, data)
+
+
+@router.get(
+    "/environmental-coverage",
+    tags=["environmental-coverage"],
+    summary="Environmental coverage for registered grounds in a city",
+)
+def list_environmental_coverage(
+    request: Request,
+    city: str = Query(..., min_length=1, max_length=80),
+    forecast_horizon_hours: int = Query(default=48, ge=1, le=48),
+    historical_range_days: int = Query(default=30, ge=1, le=365),
+):
+    container = _container(request)
+    city_clean = city.strip()
+    if not city_clean:
+        raise BadRequestError("city must not be blank.", code="INVALID_CITY")
+    data = container.environmental_coverage_service.assess_city(
+        city_clean,
+        forecast_horizon_hours=forecast_horizon_hours,
+        historical_range_days=historical_range_days,
+    )
+    return success_response(request, data)
+
+
+@router.get(
+    "/environmental-coverage/compare",
+    tags=["environmental-coverage"],
+    summary="Compare environmental coverage across registered grounds",
+)
+def compare_environmental_coverage(
+    request: Request,
+    ground_ids: str = Query(..., max_length=1000),
+    forecast_horizon_hours: int = Query(default=48, ge=1, le=48),
+    historical_range_days: int = Query(default=30, ge=1, le=365),
+):
+    container = _container(request)
+    grounds = _resolve_compare_grounds(container, ground_ids)
+    data = container.environmental_coverage_service.compare_grounds(grounds)
+    return success_response(request, data)
+
+
+@router.get(
+    "/forecast-accuracy/{ground_id}",
+    tags=["forecast-accuracy"],
+    summary="Forecast accuracy evaluation for a registered ground",
+)
+def get_forecast_accuracy(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    variable: str | None = Query(default=None, max_length=64),
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+    forecast_horizon: int | None = Query(default=None, ge=0, le=168),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    start_dt = _parse_history_timestamp(start, "start")
+    end_dt = _parse_history_timestamp(end, "end")
+    try:
+        data = container.forecast_accuracy_service.evaluate_ground(
+            ground,
+            variable=variable,
+            start=start_dt,
+            end=end_dt,
+            forecast_horizon=forecast_horizon,
+        )
+    except ValueError as exc:
+        raise BadRequestError(str(exc), code="INVALID_FORECAST_ACCURACY_REQUEST") from exc
+    return success_response(request, data)
+
+
+@router.get(
+    "/forecast-accuracy",
+    tags=["forecast-accuracy"],
+    summary="Forecast accuracy evaluation for registered grounds in a city",
+)
+def list_forecast_accuracy(
+    request: Request,
+    city: str = Query(..., min_length=1, max_length=80),
+    variable: str | None = Query(default=None, max_length=64),
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+    forecast_horizon: int | None = Query(default=None, ge=0, le=168),
+):
+    container = _container(request)
+    city_clean = city.strip()
+    if not city_clean:
+        raise BadRequestError("city must not be blank.", code="INVALID_CITY")
+    start_dt = _parse_history_timestamp(start, "start")
+    end_dt = _parse_history_timestamp(end, "end")
+    try:
+        data = container.forecast_accuracy_service.evaluate_city(
+            city_clean,
+            variable=variable,
+            start=start_dt,
+            end=end_dt,
+            forecast_horizon=forecast_horizon,
+        )
+    except ValueError as exc:
+        raise BadRequestError(str(exc), code="INVALID_FORECAST_ACCURACY_REQUEST") from exc
+    return success_response(request, data)
+
+
+@router.get(
+    "/forecast-accuracy/{ground_id}/history",
+    tags=["forecast-accuracy"],
+    summary="Matched forecast-observation samples for a ground",
+)
+def get_forecast_accuracy_history(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    variable: str | None = Query(default=None, max_length=64),
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+    limit: int = Query(default=50, ge=1, le=200),
+    cursor: str | None = Query(default=None, max_length=1024),
+    forecast_horizon: int | None = Query(default=None, ge=0, le=168),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    start_dt = _parse_history_timestamp(start, "start")
+    end_dt = _parse_history_timestamp(end, "end")
+    try:
+        data = container.forecast_accuracy_service.evaluation_history(
+            ground,
+            variable=variable,
+            start=start_dt,
+            end=end_dt,
+            limit=limit,
+            cursor=cursor,
+            forecast_horizon=forecast_horizon,
+        )
+    except ValueError as exc:
+        if "cursor" in str(exc).lower() or "limit" in str(exc).lower() or "start" in str(exc).lower():
+            raise BadRequestError(str(exc), code="INVALID_FORECAST_ACCURACY_REQUEST") from exc
+        raise
+    return success_response(request, data)
+
+
+@router.get(
+    "/forecast-accuracy/{ground_id}/by-horizon",
+    tags=["forecast-accuracy"],
+    summary="Forecast accuracy grouped by forecast lead time",
+)
+def get_forecast_accuracy_by_horizon(
+    request: Request,
+    ground_id: str = Path(..., pattern=GROUND_ID_PATTERN.pattern),
+    variable: str | None = Query(default=None, max_length=64),
+    start: str | None = Query(default=None, max_length=64),
+    end: str | None = Query(default=None, max_length=64),
+):
+    container = _container(request)
+    ground = container.ground_service.get_ground(ground_id)
+    start_dt = _parse_history_timestamp(start, "start")
+    end_dt = _parse_history_timestamp(end, "end")
+    try:
+        data = container.forecast_accuracy_service.accuracy_by_horizon(
+            ground,
+            variable=variable,
+            start=start_dt,
+            end=end_dt,
+        )
+    except ValueError as exc:
+        raise BadRequestError(str(exc), code="INVALID_FORECAST_ACCURACY_REQUEST") from exc
     return success_response(request, data)
 
 

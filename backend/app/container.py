@@ -12,8 +12,12 @@ from app.sample_data import SAMPLE_GROUNDS
 from app.services.confidence_engine import ConfidenceEngine
 from app.services.cpcb_provider import CPCBOGDProvider
 from app.services.data_validator import DataValidator
+from app.services.discovery_service import DiscoveryService
 from app.services.ground_service import GroundService
+from app.services.ground_verification_service import GroundVerificationService
 from app.services.historical_conditions_service import HistoricalConditionsService
+from app.services.environmental_coverage_service import EnvironmentalCoverageService
+from app.services.forecast_accuracy_service import ForecastAccuracyService
 from app.services.ingestion_service import IngestionService
 from app.services.intelligence_service import IntelligenceService
 from app.services.microclimate_service import MicroclimateService
@@ -27,6 +31,7 @@ from app.services.notification_service import (
     SnsSubscriptionManager,
 )
 from app.services.open_meteo import OpenMeteoProvider
+from app.services.places.overpass import OverpassPlacesProvider
 from app.services.practice_session_service import PracticeSessionService
 from app.services.practice_window_engine import PracticeWindowEngine
 from app.services.ranking_engine import RankingEngine
@@ -44,6 +49,7 @@ class Container:
         repository: Repository | None = None,
         forecast_provider: Any | None = None,
         observed_provider: Any | None = None,
+        places_provider: Any | None = None,
         publisher: NotificationPublisher | None = None,
         registrar: NotificationDeliveryRegistrar | None = None,
         now_fn: Callable = utc_now,
@@ -75,6 +81,13 @@ class Container:
         else:
             self.observed_provider = CPCBOGDProvider(settings, validator=self.validator, now_fn=now_fn)
 
+        if places_provider is not None:
+            self.places_provider = places_provider
+        elif settings.places_provider == "overpass":
+            self.places_provider = OverpassPlacesProvider(settings)
+        else:
+            self.places_provider = None
+
         if publisher is not None:
             self.publisher = publisher
         elif settings.mock_mode:
@@ -90,6 +103,7 @@ class Container:
             self.registrar = None
 
         self.ground_service = GroundService(self.repository, now_fn=now_fn)
+        self.ground_verification_service = GroundVerificationService(self.repository, now_fn=now_fn)
         self.confidence_engine = ConfidenceEngine(settings)
         self.ranking_engine = RankingEngine(
             settings, confidence_engine=self.confidence_engine, validator=self.validator, now_fn=now_fn
@@ -110,11 +124,25 @@ class Container:
             settings,
             now_fn=now_fn,
         )
+        self.discovery_service = DiscoveryService(
+            self.repository,
+            settings,
+            self.places_provider,
+            forecast_provider=self.forecast_provider,
+            observed_provider=self.observed_provider,
+            now_fn=now_fn,
+        )
         self.historical_conditions_service = HistoricalConditionsService(
             self.repository,
             settings,
             microclimate_service=self.microclimate_service,
             now_fn=now_fn,
+        )
+        self.environmental_coverage_service = EnvironmentalCoverageService(
+            self.repository, settings, now_fn=now_fn
+        )
+        self.forecast_accuracy_service = ForecastAccuracyService(
+            self.repository, settings, now_fn=now_fn
         )
         self.notification_service = NotificationService(
             self.repository,
@@ -145,6 +173,8 @@ class Container:
 
     def seed_mock_if_needed(self) -> None:
         """Populate local mock grounds and data when mock mode is on and the registry is empty."""
+        if self.settings.deployed:
+            return
         if not self.settings.mock_mode or not self.settings.auto_seed_mock:
             return
         if self.repository.list_grounds():
@@ -171,6 +201,7 @@ def build_container(
     repository: Repository | None = None,
     forecast_provider: Any | None = None,
     observed_provider: Any | None = None,
+    places_provider: Any | None = None,
     publisher: NotificationPublisher | None = None,
     registrar: NotificationDeliveryRegistrar | None = None,
     now_fn: Callable = utc_now,
@@ -180,6 +211,7 @@ def build_container(
         repository=repository,
         forecast_provider=forecast_provider,
         observed_provider=observed_provider,
+        places_provider=places_provider,
         publisher=publisher,
         registrar=registrar,
         now_fn=now_fn,

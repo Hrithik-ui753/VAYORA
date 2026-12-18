@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +30,14 @@ function renderPage() {
 function submitForm() {
   const form = screen.getByRole("button", { name: /save preference/i }).closest("form")!;
   fireEvent.submit(form);
+}
+
+function reviewCard() {
+  return screen.getByRole("heading", { name: "Review settings" }).closest("div.rounded-lg") as HTMLElement;
+}
+
+function reviewEmailCell() {
+  return within(reviewCard()).getAllByRole("definition")[1];
 }
 
 describe("NotificationsPage", () => {
@@ -281,5 +289,85 @@ describe("NotificationsPage", () => {
     await waitFor(() =>
       expect(screen.getByText("Permission denied. You cannot manage another user's notifications.")).toBeInTheDocument()
     );
+  });
+
+  it("updates the review email row immediately while typing", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    expect(reviewEmailCell()).toHaveTextContent("—");
+    await user.type(screen.getByLabelText(/email/i), "typed@example.com");
+    expect(reviewEmailCell()).toHaveTextContent("typed@example.com");
+  });
+
+  it("reconciles autofill-style DOM population on blur", async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    const email = screen.getByLabelText(/email/i) as HTMLInputElement;
+    email.value = "autofilled@example.com";
+    fireEvent.blur(email);
+    await waitFor(() => expect(reviewEmailCell()).toHaveTextContent("autofilled@example.com"));
+  });
+
+  it("keeps an explicit em dash for an empty email", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    const email = screen.getByLabelText(/email/i);
+    await user.type(email, "temp@example.com");
+    expect(reviewEmailCell()).toHaveTextContent("temp@example.com");
+    await user.clear(email);
+    await user.tab();
+    expect(reviewEmailCell()).toHaveTextContent("—");
+    expect(reviewEmailCell()).not.toHaveTextContent("temp@example.com");
+  });
+
+  it("shows the confirmed result email in the review row after a successful submit", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    await user.type(screen.getByLabelText(/email/i), "draft@example.com");
+    expect(reviewEmailCell()).toHaveTextContent("draft@example.com");
+    submitForm();
+    await waitFor(() => expect(screen.getByText("Accepted")).toBeInTheDocument());
+    expect(reviewEmailCell()).toHaveTextContent("user@example.com");
+    expect(reviewEmailCell()).not.toHaveTextContent("draft@example.com");
+  });
+
+  it("updates the review email immediately when the draft changes after a submit", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    await user.type(screen.getByLabelText(/email/i), "draft@example.com");
+    submitForm();
+    await waitFor(() => expect(screen.getByText("Accepted")).toBeInTheDocument());
+    expect(reviewEmailCell()).toHaveTextContent("user@example.com");
+
+    const email = screen.getByLabelText(/email/i);
+    await user.clear(email);
+    await user.type(email, "new-draft@example.com");
+    expect(reviewEmailCell()).toHaveTextContent("new-draft@example.com");
+    expect(reviewEmailCell()).not.toHaveTextContent("user@example.com");
+  });
+
+  it("validates visibly on button click without submitting", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    const email = screen.getByLabelText(/email/i);
+    await user.clear(email);
+    await user.click(screen.getByRole("button", { name: /save preference/i }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Email is required."));
+    expect(api.subscribeNotifications).not.toHaveBeenCalled();
+    expect(email).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("structures the review email cell to wrap long values without overflow", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: /select ground/i })).toBeInTheDocument());
+    await user.type(screen.getByLabelText(/email/i), `very.long.local.part.${"x".repeat(80)}@example.com`);
+    expect(reviewEmailCell()).toHaveClass("break-anywhere");
+    expect(reviewEmailCell().parentElement).toHaveClass("min-w-0");
   });
 });

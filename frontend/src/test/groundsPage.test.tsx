@@ -4,13 +4,23 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GroundsPage } from "../pages/GroundsPage";
 import * as api from "../api";
-import { makeAirQuality, makeGround, makeScore, meta } from "./fixtures";
+import {
+  makeAirQuality,
+  makeGround,
+  makeNearbyPlaces,
+  makePlaceEnvironment,
+  makeScore,
+  meta,
+} from "./fixtures";
 
 vi.mock("../api", () => ({
   fetchGrounds: vi.fn(),
   fetchCompare: vi.fn(),
   fetchAirQuality: vi.fn(),
   fetchPracticeWindows: vi.fn(),
+  fetchNearbyPlaces: vi.fn(),
+  fetchPlaceEnvironment: vi.fn(),
+  reportDiscoveryIssue: vi.fn(),
 }));
 
 function renderGrounds() {
@@ -40,6 +50,18 @@ describe("GroundsPage", () => {
       meta,
     });
     vi.mocked(api.fetchAirQuality).mockResolvedValue({ data: makeAirQuality(), meta });
+    vi.mocked(api.fetchNearbyPlaces).mockResolvedValue({
+      data: makeNearbyPlaces({ places: [], count: 0 }),
+      meta,
+    });
+    vi.mocked(api.fetchPlaceEnvironment).mockResolvedValue({
+      data: makePlaceEnvironment(),
+      meta,
+    });
+    vi.mocked(api.reportDiscoveryIssue).mockResolvedValue({
+      data: { accepted: true as const, report_type: "other" as const, note: "Report recorded." },
+      meta,
+    });
   });
 
   it("filters grounds by search", async () => {

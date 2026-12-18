@@ -54,7 +54,9 @@ export function roundCoordinateForGeocoding(value: number): number {
   return Math.round(value * factor) / factor;
 }
 
-export function formatDistanceKm(distanceKm: number): string {
-  if (!Number.isFinite(distanceKm) || distanceKm < 0) return "Distance unavailable";
+export function formatDistanceKm(distanceKm: number | null | undefined): string {
+  if (typeof distanceKm !== "number" || !Number.isFinite(distanceKm) || distanceKm < 0) {
+    return "Distance unavailable";
+  }
   return `${distanceKm.toFixed(1)} km`;
 }

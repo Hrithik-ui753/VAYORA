@@ -1,5 +1,5 @@
 /* oxlint-disable */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Info, ShieldCheck } from "lucide-react";
 import { Card, CardHeader } from "../components/ui/Card";
@@ -16,6 +16,8 @@ import { useAuth } from "../auth";
 import { useAsync } from "../hooks/useAsync";
 import { formatNumber } from "../utils/format";
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export function NotificationsPage() {
   const auth = useAuth();
   const groundsState = useAsync(() => fetchGrounds(), []);
@@ -25,9 +27,15 @@ export function NotificationsPage() {
   const selectedGround = grounds.find((g) => g.ground_id === effectiveGroundId) ?? null;
 
   const [email, setEmail] = useState(auth.userEmail ?? "");
+  const [emailInvalid, setEmailInvalid] = useState(false);
+  const [submittedEmailDraft, setSubmittedEmailDraft] = useState<string | null>(null);
+  const emailTouchedRef = useRef(false);
   const [threshold, setThreshold] = useState("10");
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof subscribeNotifications>>["data"] | null>(null);
+  // Show the confirmed recipient after a submit, but switch back to the live
+  // draft immediately when the user edits the email again.
+  const displayEmail = result && submittedEmailDraft === email.trim() ? result.email : email.trim() || "—";
   const [error, setError] = useState<string | null>(null);
   const [confirmUnsubscribe, setConfirmUnsubscribe] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
@@ -38,6 +46,21 @@ export function NotificationsPage() {
   const authState =
     !auth.isConfigured ? "Auth disabled (local mode)" : auth.isAuthenticated ? "Signed in" : "Sign in required";
 
+  // Load the signed-in email when auth resolves, unless the user already edited the field.
+  useEffect(() => {
+    const signedInEmail = auth.userEmail ?? "";
+    if (!signedInEmail || emailTouchedRef.current) return;
+    setEmail((previous) => (previous.trim() ? previous : signedInEmail));
+  }, [auth.userEmail]);
+
+  // Reconcile the draft from the live input so browser autofill (which may not
+  // emit a React change event) is reflected in the review summary immediately.
+  function reconcileEmail(value: string) {
+    emailTouchedRef.current = true;
+    setEmail((previous) => (previous === value ? previous : value));
+    if (emailInvalid && EMAIL_PATTERN.test(value.trim())) setEmailInvalid(false);
+  }
+
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -45,6 +68,7 @@ export function NotificationsPage() {
     setSubscribeMessage(null);
     setUnsubscribeMessage(null);
     setUnsubscribeError(null);
+    setEmailInvalid(false);
 
     const t = Number(threshold);
     if (!effectiveGroundId) {
@@ -52,10 +76,12 @@ export function NotificationsPage() {
       return;
     }
     if (!email.trim()) {
+      setEmailInvalid(true);
       setError("Email is required.");
       return;
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (!EMAIL_PATTERN.test(email.trim())) {
+      setEmailInvalid(true);
       setError("Enter a valid email address.");
       return;
     }
@@ -64,6 +90,7 @@ export function NotificationsPage() {
       return;
     }
 
+    setSubmittedEmailDraft(email.trim());
     setSubmitting(true);
     try {
       const res = await subscribeNotifications({
@@ -161,7 +188,7 @@ export function NotificationsPage() {
 
       <Card className="min-w-0">
         <CardHeader title="Notification setup" description="Choose a ground, email address, and score-change threshold." />
-        <form className="space-y-4" onSubmit={onSubmit}>
+        <form className="space-y-4" onSubmit={onSubmit} noValidate>
           <div>
             <label className="mb-1 block text-xs font-medium text-muted" htmlFor="groundId">
               Ground
@@ -192,9 +219,11 @@ export function NotificationsPage() {
               autoComplete="email"
               required
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => reconcileEmail(e.target.value)}
+              onInput={(e) => reconcileEmail(e.currentTarget.value)}
+              onBlur={(e) => reconcileEmail(e.currentTarget.value)}
               placeholder="you@example.com"
-              aria-invalid={error === "Email is required." || error === "Enter a valid email address." || undefined}
+              aria-invalid={emailInvalid}
             />
             <p className="mt-1 text-xs text-muted">
               {auth.isConfigured && auth.isAuthenticated
@@ -225,21 +254,21 @@ export function NotificationsPage() {
           <Card className="min-w-0 bg-surface">
             <CardHeader title="Review settings" description="Confirm the subscription request before submitting." />
             <dl className="grid gap-2 sm:grid-cols-2 text-sm">
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted">Ground</dt>
-                <dd className="mt-1 text-ink">{selectedGround ? `${selectedGround.ground_name} (${selectedGround.ground_id})` : "—"}</dd>
+                <dd className="mt-1 break-anywhere text-ink">{selectedGround ? `${selectedGround.ground_name} (${selectedGround.ground_id})` : "—"}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email</dt>
-                <dd className="mt-1 text-ink">{email.trim() || "—"}</dd>
+                <dd className="mt-1 break-anywhere text-ink">{displayEmail}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted">Threshold</dt>
-                <dd className="mt-1 text-ink">{Number.isFinite(Number(threshold)) ? `${threshold} points` : "—"}</dd>
+                <dd className="mt-1 break-anywhere text-ink">{Number.isFinite(Number(threshold)) ? `${threshold} points` : "—"}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted">Auth state</dt>
-                <dd className="mt-1 text-ink">{authState}</dd>
+                <dd className="mt-1 break-anywhere text-ink">{authState}</dd>
               </div>
             </dl>
           </Card>
@@ -277,37 +306,37 @@ export function NotificationsPage() {
             </p>
           )}
           <dl className="grid gap-3 sm:grid-cols-2 text-sm">
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Request status</dt>
               <dd className="mt-1 text-ink">Accepted</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Application subscription</dt>
               <dd className="mt-1 text-ink">{result.active ? "Active" : "Inactive"}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Lifecycle state</dt>
               <dd className="mt-1 text-ink">
                 {result.lifecycle_state ?? (result.active ? "ACTIVE" : "INACTIVE")}
               </dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Subscription ID</dt>
               <dd className="mt-1 break-anywhere text-ink">{result.subscription_id}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Ground</dt>
               <dd className="mt-1 break-anywhere text-ink">{result.ground_id}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email</dt>
               <dd className="mt-1 break-anywhere text-ink">{result.email}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Threshold</dt>
               <dd className="mt-1 text-ink">{formatNumber(result.score_change_threshold, 0)} points</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">SNS email confirmation</dt>
               <dd className="mt-1 text-ink">
                 {result.sns_subscription_arn
@@ -315,7 +344,7 @@ export function NotificationsPage() {
                   : "Not registered or unavailable"}
               </dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-xs font-medium uppercase tracking-wide text-muted">Email delivery</dt>
               <dd className="mt-1 text-ink">Not confirmed by this response</dd>
             </div>

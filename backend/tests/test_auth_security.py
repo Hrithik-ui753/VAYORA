@@ -452,10 +452,38 @@ def test_deployed_environment_with_valid_config_disables_docs_by_default():
         app_env="dev",
         deployment_target="aws",
         cors_origins="https://app.example.com",
+        mock_mode=False,
+        auto_seed_mock=False,
     )
     assert settings.deployed is True
     assert settings.auth_enabled is True
     assert settings.api_docs_enabled is False
+
+
+def test_deployed_environment_rejects_mock_mode_and_mock_seeding():
+    with pytest.raises(ValidationError, match="MOCK_MODE must be false"):
+        _settings(
+            app_env="production",
+            deployment_target="aws",
+            cors_origins="https://app.example.com",
+            mock_mode=True,
+            auto_seed_mock=False,
+        )
+    with pytest.raises(ValidationError, match="AUTO_SEED_MOCK must be false"):
+        _settings(
+            app_env="production",
+            deployment_target="aws",
+            cors_origins="https://app.example.com",
+            mock_mode=False,
+            auto_seed_mock=True,
+        )
+
+
+def test_local_development_keeps_mock_mode_available():
+    settings = _settings(app_env="local", mock_mode=True, auto_seed_mock=True)
+    assert settings.deployed is False
+    assert settings.mock_mode is True
+    assert settings.auto_seed_mock is True
 
 
 def test_unconfigured_verifier_fails_closed_instead_of_accepting_token():
@@ -471,3 +499,10 @@ def test_unconfigured_verifier_fails_closed_instead_of_accepting_token():
         verifier.verify("any-token")
     assert info.value.status_code == 503
     assert info.value.code == "AUTH_NOT_CONFIGURED"
+
+def test_local_default_cors_includes_both_frontend_origins():
+    settings = _settings()
+    origins = settings.cors_origin_list
+    assert "http://localhost:5173" in origins
+    assert "http://127.0.0.1:5173" in origins
+    assert "*" not in origins
